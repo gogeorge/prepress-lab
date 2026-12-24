@@ -21,8 +21,9 @@ export function InstallGuide({ onDone }: { onDone: () => void }) {
     <section className="guide" aria-label="Add to Home Screen">
       <h2>Keep the studio on your Home Screen</h2>
       <ol>
-        <li>In Safari, tap the Share button. If you do not see it, tap ••• first.</li>
-        <li>Choose <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</li>
+        <li>In Safari, open the Share menu. Newer versions keep it behind the ••• button.</li>
+        <li>Choose <strong>Add to Home Screen</strong>.</li>
+        <li>If you see <strong>Open as Web App</strong>, leave it on. Then tap <strong>Add</strong>.</li>
       </ol>
       <p className="muted">It then opens full screen and works without a connection. Labels you make in Safari stay in Safari, so add it before you start.</p>
       <button type="button" className="btn" onClick={onDone}>Got it</button>

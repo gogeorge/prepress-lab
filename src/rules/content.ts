@@ -65,7 +65,7 @@ export const required: Check = (doc) => {
     out.push({
       level: "error",
       node: field,
-      message: others ? `There is no ${lang} text for the ${label}; the product only has ${others}.` : `The ${label} is missing.${hint ?? ""}`,
+      message: others ? `There is no ${lang} text for the ${label}; the product only has ${others}.` : `The ${label} ${field === "ingredients" ? "are" : "is"} missing.${hint ?? ""}`,
     });
   }
   const storage = resolve(doc, "storage");
@@ -273,15 +273,23 @@ const CHECKS: Array<{ id: string; description: string; check: Check }> = [
 export const BLOCK_OF: Partial<Record<FieldKey, string>> = { ean: "barcode", allergens: "ingredients", mayContain: "ingredients" };
 
 export function contentRules(label: LabelDoc): PreflightRule[] {
+  // Mark a place on the label once per level; stacked highlights hide the text.
+  const marked = new WeakMap<PreflightDocument, Set<string>>();
   return CHECKS.map(({ id, description, check }) => ({
     id,
     description,
-    check: (doc: PreflightDocument) =>
-      check(label).map((f) => {
+    check: (doc: PreflightDocument) => {
+      const seen = marked.get(doc) ?? new Set<string>();
+      marked.set(doc, seen);
+      return check(label).map((f) => {
         const block = BLOCK_OF[f.node as FieldKey] ?? f.node;
         const node = doc.nodes.find((n) => n.id === block || n.id === `${block}.title`);
-        return { ...f, ...(node ? { bbox: node.bbox } : {}) };
-      }),
+        const key = `${block}/${f.level}`;
+        const show = node && !seen.has(key);
+        seen.add(key);
+        return { ...f, ...(show ? { bbox: node.bbox } : {}) };
+      });
+    },
   }));
 }
 
