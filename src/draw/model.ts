@@ -62,6 +62,8 @@ interface Base {
   hidden?: boolean;
   locked?: boolean;
   name?: string;
+  /** A measurement drawn into the artwork, which is easily left in by mistake. */
+  note?: true;
 }
 export interface PathObj extends Base { kind: "path"; segs: readonly Seg[]; fill: "" | "nz" | "eo"; stroke: boolean }
 /** `c` is the character code as stored, `u` the text it stands for, `w` its width and `k` the kerning after it, in thousandths. An empty `c` is a gap. */
@@ -86,7 +88,18 @@ export interface PageModel {
   bleed: Box;
   trim: Box;
   rotate: number;
+  // Help for placing things. Never part of the exported file. Measured from
+  // the top left of the finished size, as seen on screen.
+  guides?: readonly Guide[];
+  guidesLocked?: boolean;
+  layout?: PageLayout;
+  /** Where the rulers begin. */
+  zero?: Pt;
 }
+/** An upright guide has an x, a level one a y. */
+export interface Guide { id: string; axis: "x" | "y"; at: number }
+/** Margins (top, right, bottom, left), and the columns and rows inside them. */
+export interface PageLayout { margins: readonly [number, number, number, number]; cols: number; rows: number; gutter: number }
 
 // ------------------------------------------------------------------ geometry
 
@@ -321,42 +334,6 @@ export function duplicate(page: PageModel, ids: ReadonlySet<string>, t: Mat): { 
   const fresh = (s: string) => { let n = again.get(s); if (!n) again.set(s, (n = newId())); return n; };
   const copies = page.objects.filter((o) => ids.has(o.id)).map((o) => transform({ ...o, id: newId(), groups: o.groups.map(fresh), clips: o.clips.map((c) => ({ ...c, id: fresh(c.id) })) }, t));
   return { page: { ...page, objects: [...page.objects, ...copies] }, ids: new Set(copies.map((o) => o.id)) };
-}
-
-export type Align = "left" | "centre" | "right" | "top" | "middle" | "bottom" | "across" | "down";
-/** Left on a page shown turned is another side of the page itself. */
-const TURNED: Record<number, Record<Align, Align>> = {
-  90: { left: "bottom", right: "top", top: "left", bottom: "right", centre: "middle", middle: "centre", across: "down", down: "across" },
-  180: { left: "right", right: "left", top: "bottom", bottom: "top", centre: "centre", middle: "middle", across: "across", down: "down" },
-  270: { left: "top", right: "bottom", top: "right", bottom: "left", centre: "middle", middle: "centre", across: "down", down: "across" },
-};
-/** Lines groups and objects up: one with the trimmed page, several with each other. */
-export function align(page: PageModel, ids: ReadonlySet<string>, seen: Align, depth = 0): PageModel {
-  const how = TURNED[page.rotate]?.[seen] ?? seen;
-  const units = new Map<string, Obj[]>();
-  for (const o of page.objects) if (ids.has(o.id)) { const k = o.groups[depth] ?? o.id; units.set(k, [...(units.get(k) ?? []), o]); }
-  const all = [...units.values()].map((os) => ({ ids: new Set(os.map((o) => o.id)), b: boundsOf(os) }));
-  const to = all.length > 1 ? all.reduce<Box>((b, u) => union(b, u.b), EMPTY) : page.trim;
-  let out = page;
-  const go = (u: (typeof all)[number], x: number, y: number) => { if (x || y) out = transformIn(out, u.ids, move(x, y)); };
-  if (how === "across" || how === "down") {
-    if (all.length < 3) return page;
-    const [a, z] = how === "across" ? ([0, 2] as const) : ([1, 3] as const);
-    const row = [...all].sort((p, q) => p.b[a] + p.b[z] - q.b[a] - q.b[z]);
-    const gap = (to[z] - to[a] - row.reduce((s, u) => s + u.b[z] - u.b[a], 0)) / (row.length - 1);
-    let pos = to[a];
-    for (const u of row) { const d = pos - u.b[a]; go(u, a === 0 ? d : 0, a === 0 ? 0 : d); pos += u.b[z] - u.b[a] + gap; }
-    return out;
-  }
-  for (const u of all) {
-    if (how === "left") go(u, to[0] - u.b[0], 0);
-    if (how === "right") go(u, to[2] - u.b[2], 0);
-    if (how === "centre") go(u, (to[0] + to[2] - u.b[0] - u.b[2]) / 2, 0);
-    if (how === "bottom") go(u, 0, to[1] - u.b[1]);
-    if (how === "top") go(u, 0, to[3] - u.b[3]);
-    if (how === "middle") go(u, 0, (to[1] + to[3] - u.b[1] - u.b[3]) / 2);
-  }
-  return out;
 }
 
 // ------------------------------------------------------------------- shapes

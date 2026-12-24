@@ -8,25 +8,33 @@ import { checkPage, type Check } from "../draw/edits";
 import { Engine } from "../draw/engine";
 import { readPicture, sizeOf } from "../draw/files";
 import {
-  BLACK, boundsOf, boxCentre, duplicate, group, inverse, LOOK, mapIn, move, mul, newId, newPath, PT_PER_MM, reorder, scaleAbout, transform, transformIn, ungroup, viewMatrix, fillOf, strokeOf,
+  BLACK, boundsOf, boxCentre, duplicate, group, inverse, LOOK, mapIn, move, mul, newId, newPath, reorder, scaleAbout, transform, transformIn, ungroup, viewMatrix, fillOf, strokeOf,
   type ImageObj, type Mat, type Obj, type PageModel, type Paint, type Pt, type Seg, type TextObj,
 } from "../draw/model";
+import { type ArrangeState } from "../draw/Arrange";
+import { type Rule } from "../draw/measure";
+import { MeasurePanel } from "../draw/MeasurePanel";
 import { ObjectsPanel } from "../draw/ObjectsPanel";
+import { PagePanel } from "../draw/PagePanel";
 import { readSvg } from "../draw/paper";
-import { Properties, type Edit } from "../draw/Properties";
+import { loadPrefs, PREFS, savePrefs, type Prefs } from "../draw/prefs";
+import { Properties, type Edit, type Pin } from "../draw/Properties";
 import { paragraphAround, setFont, textRun } from "../draw/text";
+import { UnitContext } from "../draw/units";
 import { useHistory } from "../ui/useHistory";
 import { useKeyboard } from "../ui/useKeyboard";
 
 type Tab = "props" | "objects" | "checks";
 const TOOLS: ReadonlyArray<{ id: Tool; name: string; key: string }> = [
   { id: "select", name: "Select", key: "v" }, { id: "nodes", name: "Edit points", key: "a" }, { id: "pen", name: "Pen", key: "p" }, { id: "text", name: "Text", key: "t" },
-  { id: "rect", name: "Rectangle", key: "m" }, { id: "ellipse", name: "Ellipse", key: "l" }, { id: "line", name: "Line", key: "\\" }, { id: "hand", name: "Move the view", key: "h" },
+  { id: "rect", name: "Rectangle", key: "m" }, { id: "ellipse", name: "Ellipse", key: "l" }, { id: "line", name: "Line", key: "\\" },
+  { id: "measure", name: "Measure", key: "d" }, { id: "protractor", name: "Protractor", key: "g" }, { id: "hand", name: "Move the view", key: "h" },
 ];
 const HELP: Partial<Record<Tool, string>> = {
   nodes: "Tap a shape, then drag its points. Double-tap a point to switch between corner and curve, or the outline to add one.",
   text: "Tap where the text should start, or tap text to edit it.",
   rect: "Drag to draw a rectangle.", ellipse: "Drag to draw an ellipse.", line: "Drag to draw a line.",
+  measure: "Drag from one point to another to measure.", protractor: "Drag from a corner along one side, then drag the other arm.",
 };
 interface Loaded { drawing: Drawing; engine: Engine }
 /** Copied objects, for other pages of the same file. */
@@ -55,6 +63,12 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const [penPoints, setPenPoints] = useState(0);
   const [checks, setChecks] = useState<Check[]>();
   const [, bump] = useState(0);
+  const [prefs, setPrefs] = useState<Prefs>(PREFS);
+  const changePrefs = useCallback((n: Partial<Prefs>) => setPrefs((p) => { const next = { ...p, ...n }; savePrefs(next); return next; }), []);
+  const [rule, setRule] = useState<Rule>();
+  const [guide, setGuide] = useState<string>();
+  const [pin, setPin] = useState<Pin>([0, 0]);
+  const [arrange, setArrange] = useState<ArrangeState>({ to: "auto", asOne: false, visible: false });
   const canvas = useRef<CanvasHandle>(null);
   const pictures = useRef<HTMLInputElement>(null);
   const fontFile = useRef<HTMLInputElement>(null);
@@ -89,7 +103,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   useEffect(() => {
     let on = true;
     void (async () => {
-      const got = await getDrawing(id);
+      const [got, set] = await Promise.all([getDrawing(id), loadPrefs()]);
       if (!got) { if (on) setLoaded(null); return; }
       const engine = await Engine.open(got.file);
       const pages = [...got.pages.pages];
@@ -100,6 +114,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       const l = { drawing: got.drawing, engine };
       live.current = l;
       latest.current = { pages, at };
+      setPrefs(set);
       setLoaded(l);
       setDoc(latest.current);
       try {
@@ -137,6 +152,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
     const here = new Set(n.pages[n.at]?.objects.filter((o) => !o.hidden).map((o) => o.id));
     setSel((s) => new Set([...s].filter((x) => here.has(x))));
     setNode(undefined);
+    setRule(undefined);
   }, [history.step, put]);
 
   useEffect(() => {
@@ -160,7 +176,8 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
     return () => clearTimeout(t);
   }, [page, engine, engine?.version]);
 
-  const select = useCallback((ids: Iterable<string>, into?: readonly string[]) => { setSel(new Set(ids)); if (into) setInside(into); setNode(undefined); }, []);
+  const select = useCallback((ids: Iterable<string>, into?: readonly string[]) => { setSel(new Set(ids)); if (into) setInside(into); setNode(undefined); setGuide(undefined); }, []);
+  const chooseGuide = useCallback((g: string | undefined) => { setGuide(g); if (g) { setSel(new Set()); setNode(undefined); } }, []);
   const apply = useCallback((e: Edit, field?: string) => { change(e.page, field && `${field} ${[...sel][0]}`); if (e.ids) { setSel(new Set(e.ids)); setNode(undefined); } }, [change, sel]);
   const show = useCallback((t: Tab) => { setTab(t); setOpen(true); }, []);
   const now = () => { const d = latest.current!; return d.pages[d.at]!; };
@@ -274,6 +291,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       const pages = d.pages[at] ? d.pages : d.pages.map((p, i) => (i === at ? l.engine.readPage(at) : p));
       select([], []);
       setChecks(undefined);
+      setRule(undefined);
       put({ pages, at }, false);
       requestAnimationFrame(() => canvas.current?.fit());
     } catch { setProblem("This page could not be read."); }
@@ -323,25 +341,36 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
         if (e.key === "Backspace" || e.key === "Delete") { did(); return canvas.current?.dropPenPoint(); }
       }
       if (e.key === "Escape") {
+        if ((tool === "measure" || tool === "protractor") && rule) return setRule(undefined);
         if (tool !== "select") return setTool("select");
+        if (guide) return setGuide(undefined);
         if (sel.size) return select([]);
         return setInside((i) => i.slice(0, -1));
       }
+      if ((e.key === "Backspace" || e.key === "Delete") && guide) { did(); if (!pg.guidesLocked) { change({ ...pg, guides: (pg.guides ?? []).filter((g) => g.id !== guide) }); setGuide(undefined); } return; }
       if ((e.key === "Backspace" || e.key === "Delete") && sel.size) { did(); return remove(); }
       if (e.key === "Enter" && sel.size && !(e.target as HTMLElement).matches("button, a, summary")) { const o = pg.objects.find((x) => sel.has(x.id)); if (o) { did(); enter(o); } return; }
       const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (by && guide && !pg.guidesLocked && !(e.target as HTMLElement).matches("[role=tab], [type=range], [role=radio]")) {
+        did();
+        const d = prefs.nudge * (e.shiftKey ? 10 : 1);
+        return change({ ...pg, guides: (pg.guides ?? []).map((g) => (g.id === guide ? { ...g, at: g.at + by[g.axis === "x" ? 0 : 1]! * d } : g)) }, "guide");
+      }
       if (by && sel.size && !(e.target as HTMLElement).matches("[role=tab], [type=range], [role=radio]")) {
         did();
-        const d = (e.shiftKey ? 5 : 0.5) * PT_PER_MM;
+        const d = prefs.nudge * (e.shiftKey ? 10 : 1);
         const s = viewMatrix(pg);
         return change(transformIn(pg, sel, mul(mul(s, move(by[0]! * d, by[1]! * d)), inverse(s))), "nudge");
       }
+      if (e.shiftKey && k === "r") { did(); return changePrefs({ rulers: !prefs.rulers }); }
+      if (e.key === ";") { did(); return changePrefs({ guides: !prefs.guides }); }
+      if (e.key === "'") { did(); return changePrefs({ grid: !prefs.grid }); }
       const t = TOOLS.find((x) => x.key === k);
       if (t && !e.shiftKey) { did(); setTool(t.id); }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [apply, change, copy, enter, inside, paste, penPoints, remove, sel, select, step, tool]);
+  }, [apply, change, changePrefs, copy, enter, guide, inside, paste, penPoints, prefs, remove, rule, sel, select, step, tool]);
 
   const rendered = useCallback(() => {
     if (latest.current?.at !== 0) return;
@@ -359,10 +388,14 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const count = checks?.filter((c) => c.level !== "info").length ?? 0;
   const choose = (t: Tab) => { if (tab === t && open) setOpen(false); else show(t); };
   const rename = () => { const t = prompt("Name of this drawing", title)?.trim(); if (t && live.current) { live.current = { ...live.current, drawing: { ...live.current.drawing, title: t, updatedAt: new Date().toISOString() } }; pending.current = true; void flush(); bump((n) => n + 1); } };
-  const help = penPoints ? undefined : tool === "pen" ? "Tap for corners, drag for curves. Tap the first point to close the shape." : HELP[tool];
+  const measuring = tool === "measure" || tool === "protractor" ? tool : undefined;
+  // The one tapped last; for a group, any object of it will do.
+  const last = [...sel].findLast((x) => selectedOnPage.has(x));
+  const help = penPoints || (measuring && rule) ? undefined : tool === "pen" ? "Tap for corners, drag for curves. Tap the first point to close the shape." : HELP[tool];
 
   return (
-    <div className={`editor drawing${open ? " open" : ""}`}>
+    <UnitContext value={prefs.unit}>
+    <div className={`editor drawing${open ? " open" : ""}${prefs.rulers ? " ruled" : ""}`}>
       <header className="bar">
         <button type="button" className="btn quiet back" onClick={() => void flush().then(onBack)}>‹ Labels</button>
         <h1><button type="button" className="rename" title={`${title}. Tap to rename.`} onClick={rename}>{title}</button></h1>
@@ -384,7 +417,8 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
         <span className="tool-several"><IconButton icon="several" name="Select several" pressed={several} onClick={() => setSeveral(!several)} /></span>
       </div>
       <DrawCanvas ref={canvas} engine={engine} pageIndex={doc.at} page={page} tool={tool} sel={selectedOnPage} inside={inside} several={several} keepShape={keepShape} node={node} onNode={setNode}
-        onSelect={select} onChange={change} onEnter={enter} onDrawn={drawn} onText={addText} onPen={setPenPoints} onRendered={rendered} />
+        onSelect={select} onChange={change} onEnter={enter} onDrawn={drawn} onText={addText} onPen={setPenPoints} onRendered={rendered}
+        prefs={prefs} rule={rule} onRule={setRule} guide={guide} onGuide={chooseGuide} onCorner={() => { setTool("select"); select([]); show("props"); setTimeout(() => document.getElementById("measurements")?.scrollIntoView({ block: "start" })); }} />
       {(help || penPoints > 0 || inside.length > 0) && (
         <div className="draw-help">
           {penPoints > 0 ? <>
@@ -396,16 +430,19 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       )}
       <div className="tabs">
         <div className="tablist" role="tablist" aria-label="Drawing">
-          <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => choose("props")}>{selectedOnPage.size ? "Properties" : "Page"}</button>
+          <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => choose("props")}>{measuring ? "Measure" : selectedOnPage.size ? "Properties" : "Page"}</button>
           <button type="button" role="tab" aria-selected={tab === "objects"} onClick={() => choose("objects")}>Objects</button>
           <button type="button" role="tab" aria-selected={tab === "checks"} onClick={() => choose("checks")}>Checks {checks && <span className={`count ${errors ? "error" : count ? "warn" : "ok"}`}>{count || "✓"}</span>}</button>
         </div>
         <button type="button" className="step" aria-label="Undo" title="Undo" disabled={!history.can.undo} onClick={() => step("past")}><Arrow /></button>
         <button type="button" className="step" aria-label="Redo" title="Redo" disabled={!history.can.redo} onClick={() => step("future")}><Arrow flip /></button>
       </div>
-      <section className="side" role="tabpanel" aria-label={tab === "props" ? "Properties" : tab === "objects" ? "Objects" : "Checks"}>
-        {tab === "props" && <Properties engine={engine} page={page} sel={selectedOnPage} depth={inside.length} typing={typing} keepShape={keepShape} onKeepShape={setKeepShape} node={node} onNode={setNode} apply={apply} select={select}
-          onReplaceImage={(x) => { replacing.current = x; pictures.current?.click(); }} onAddFont={() => fontFile.current?.click()} onProblem={setProblem} />}
+      <section key={`${tab} ${measuring ?? (selectedOnPage.size > 0)}`} className="side" role="tabpanel" aria-label={tab === "props" ? "Properties" : tab === "objects" ? "Objects" : "Checks"}>
+        {tab === "props" && measuring && <MeasurePanel tool={measuring} page={page} sel={selectedOnPage} engine={engine} rule={rule && (rule.kind === "tape") === (measuring === "measure") ? rule : undefined} onRule={setRule} onPage={(p, ids) => { change(p); if (ids) select(ids, []); }} />}
+        {tab === "props" && !measuring && !selectedOnPage.size && <PagePanel page={page} engine={engine} prefs={prefs} onPrefs={changePrefs} guide={guide} onGuide={chooseGuide} onPage={change} />}
+        {tab === "props" && !measuring && selectedOnPage.size > 0 && <Properties engine={engine} page={page} sel={selectedOnPage} depth={inside.length} typing={typing} keepShape={keepShape} onKeepShape={setKeepShape} node={node} onNode={setNode} apply={apply} select={select}
+          onReplaceImage={(x) => { replacing.current = x; pictures.current?.click(); }} onAddFont={() => fontFile.current?.click()} onProblem={setProblem}
+          pin={pin} onPin={setPin} arrange={arrange} onArrange={setArrange} last={last} ink={(g) => canvas.current?.ink(g) ?? Promise.resolve([])} />}
         {tab === "objects" && <ObjectsPanel engine={engine} page={page} sel={selectedOnPage} inside={inside} onSelect={select} onChange={change} />}
         {tab === "checks" && <ChecksPanel checks={checks} onShow={(c) => { setTool("select"); select(c.ids, []); }} onFix={(f) => change(f(now()))} />}
       </section>
@@ -416,5 +453,6 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
           onExported={(r) => { const l = live.current; if (l) { live.current = { ...l, drawing: { ...l.drawing, exports: [r, ...l.drawing.exports].slice(0, 50) } }; pending.current = true; void flush(); } }} />
       )}
     </div>
+    </UnitContext>
   );
 }

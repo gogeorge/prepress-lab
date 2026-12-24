@@ -6,9 +6,10 @@ import { readNumber } from "../../src/draw/controls";
 import { checkPage, makeMask, resizePage, rgbOut, samePaint, swatches } from "../../src/draw/edits";
 import { calculate } from "../../src/draw/colour";
 import { Engine } from "../../src/draw/engine";
+import { align } from "../../src/draw/layout";
 import { readOps } from "../../src/draw/lexer";
 import {
-  addNode, align, at, bounds, boundsOf, duplicate, ellipseSegs, fillOf, group, mapIn, move, newPath, nodes, PT_PER_MM, rectSegs, removeNode, reorder, rotateAbout, scaleAbout, segsBox, setFill, textOf, textWidth, toggleNode, transformIn, ungroup, unitOf,
+  addNode, at, bounds, boundsOf, duplicate, ellipseSegs, fillOf, group, mapIn, move, newPath, nodes, PT_PER_MM, rectSegs, removeNode, reorder, rotateAbout, scaleAbout, segsBox, setFill, textOf, textWidth, toggleNode, transformIn, ungroup, unitOf,
   type Obj, type PageModel, type PathObj, type TextObj,
 } from "../../src/draw/model";
 import { asBlock, blockText, paragraphAround, reflow, setAnchor, setSize, setText, textRun } from "../../src/draw/text";

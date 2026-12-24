@@ -2,13 +2,18 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import type { Engine } from "./engine";
 import { isOn, topAt } from "./hit";
 import {
-  addNode, at, bounds, boundsOf, boxCentre, boxCorners, corners, ellipseSegs, inverse, isEmpty, isIdentity, isSmooth, mapBox, mapIn, move, moveNode, mul, nodes, overlaps, pointsBox, rectSegs, rotateAbout, scaleAbout, toSvgPath, transformIn, unitOf, viewMatrix, mapSegs, toggleNode, duplicate,
+  addNode, at, bounds, newId, strokeWidth, textSize, boundsOf, boxCentre, boxCorners, corners, ellipseSegs, inverse, isEmpty, isIdentity, isSmooth, mapBox, mapIn, move, moveNode, mul, nodes, overlaps, pointsBox, rectSegs, rotateAbout, scaleAbout, toSvgPath, transformIn, unitOf, viewMatrix, mapSegs, toggleNode, duplicate,
   type Box, type Mat, type Node, type Obj, type PageModel, type PathObj, type Pt, type Seg,
 } from "./model";
+import { cells, guideAt, marginBox, seenBox, snapBox, zeroOf, type Targets } from "./layout";
+import { distance, gapsBetween, heading, mapRule, pointsOf, readAngle, readTape, arc, sweep, type Rule, type RulePart } from "./measure";
 import { Shown, type View } from "./pdfjs";
+import type { Prefs } from "./prefs";
+import { RULER_PX, Rulers } from "./Rulers";
+import { say, sayAngle, ticksFor } from "./units";
 
-export type Tool = "select" | "nodes" | "pen" | "text" | "rect" | "ellipse" | "line" | "hand";
-export interface CanvasHandle { fit(): void; zoom(f: number): void; finishPen(): void; cancelPen(): void; dropPenPoint(): void; picture(): string | undefined; /** Middle of what is on screen, on the page. */ middle(): Pt }
+export type Tool = "select" | "nodes" | "pen" | "text" | "rect" | "ellipse" | "line" | "measure" | "protractor" | "hand";
+export interface CanvasHandle { /** The boxes around what is really painted of these, as seen. */ ink(groups: ReadonlyArray<ReadonlySet<string>>): Promise<Array<Box | undefined>>; fit(): void; zoom(f: number): void; finishPen(): void; cancelPen(): void; dropPenPoint(): void; picture(): string | undefined; /** Middle of what is on screen, on the page. */ middle(): Pt }
 interface Props {
   engine: Engine;
   pageIndex: number;
@@ -29,6 +34,13 @@ interface Props {
   onText: (p: Pt) => void;
   onPen: (points: number) => void;
   onRendered: () => void;
+  prefs: Prefs;
+  rule: Rule | undefined;
+  onRule: (r: Rule | undefined) => void;
+  guide: string | undefined;
+  onGuide: (id: string | undefined) => void;
+  /** The corner of the rulers was tapped. */
+  onCorner: () => void;
 }
 
 const MAX_ZOOM = 64;
@@ -43,6 +55,10 @@ type Drag =
   | { kind: "shape"; start: Pt; now: Pt; what: "rect" | "ellipse" | "line" }
   | { kind: "node"; start: Pt; i: number; part: "p" | "a" | "b"; smooth: boolean; was: PathObj }
   | { kind: "pen"; start: Pt; i: number }
+  | { kind: "rule"; now: Rule; part: RulePart; fresh: boolean }
+  /** `at` as seen; `off` when it is let go outside, which removes it. */
+  | { kind: "guide"; axis: "x" | "y"; id?: string; at: number; off: boolean }
+  | { kind: "zero"; now: Pt }
   | { kind: "none" };
 
 const penSegs = (pts: readonly PenPoint[], closed: boolean): Seg[] => {
@@ -75,7 +91,11 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
   const viewRef = useRef(view);
   const fitted = useRef(true);
   const [live, setLive] = useState<Mat>();
-  const [guides, setGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
+  const [guides, setGuides] = useState<Lines>(NO_LINES);
+  /** With Alt held: the spaces between what is chosen and what is under the pointer. */
+  const [spaces, setSpaces] = useState<Array<{ a: Pt; b: Pt }>>([]);
+  const rulers = useRef<SVGSVGElement>(null);
+  const edge = props.prefs.rulers ? RULER_PX : 0;
   const [drag, setDragState] = useState<Drag>({ kind: "none" });
   const dragRef = useRef<Drag>(drag);
   const setDrag = (d: Drag) => { dragRef.current = d; setDragState(d); };
@@ -141,6 +161,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
   // A new picture for every change; when changes come faster than pictures, only the last one is made.
   const latest = useRef({ page, pageIndex });
   latest.current = { page, pageIndex };
+  const drawnOf = useRef<typeof latest.current>(undefined);
   const making = useRef(false);
   const [failed, setFailed] = useState(false);
   const make = useCallback(async () => {
@@ -148,12 +169,14 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     making.current = true;
     try {
       let done: typeof latest.current | undefined;
-      while (done?.page !== latest.current.page || done.pageIndex !== latest.current.pageIndex) {
+      while (!done || !samePicture(done.page, latest.current.page) || done.pageIndex !== latest.current.pageIndex) {
         done = latest.current;
+        if (shown.current && drawnOf.current && samePicture(drawnOf.current.page, done.page) && drawnOf.current.pageIndex === done.pageIndex) continue;
         const next = await Shown.load(await engine.preview(done.pageIndex, done.page), done.pageIndex);
         if (!area.current) { next.close(); return; }
         const old = shown.current;
         shown.current = next;
+        drawnOf.current = done;
         await redraw(next, ++wanted.current);
         old?.close();
       }
@@ -201,11 +224,11 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
   const fitView = useCallback((): View => {
     const { w, h } = box.current;
     const pad = Math.min(36, w * 0.05);
-    const height = h - (matchMedia("(pointer: coarse)").matches ? 0 : 54);
+    const height = h - edge - (matchMedia("(pointer: coarse)").matches ? 0 : 54);
     const b = mapBox(page.bleed, S);
-    const k = Math.max(0.02, Math.min((w - 2 * pad) / (b[2] - b[0]), (height - 2 * pad) / (b[3] - b[1]), 6));
-    return { k, x: (w - (b[0] + b[2]) * k) / 2, y: (height - (b[1] + b[3]) * k) / 2 };
-  }, [page.bleed, S]);
+    const k = Math.max(0.02, Math.min((w - edge - 2 * pad) / (b[2] - b[0]), (height - 2 * pad) / (b[3] - b[1]), 6));
+    return { k, x: edge + (w - edge - (b[0] + b[2]) * k) / 2, y: edge + (height - (b[1] + b[3]) * k) / 2 };
+  }, [page.bleed, S, edge]);
   const apply = useCallback((v: View) => {
     const { w, h } = box.current;
     const keep = 60;
@@ -240,25 +263,56 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
   const bending = tool === "nodes" && single?.kind === "path" ? (bent?.id === single.id ? bent : single) : undefined;
   const points = useMemo(() => (bending && bending.segs.length < 1500 ? nodes(bending.segs) : []), [bending]);
 
+  const { prefs } = props;
+  const zero = useMemo(() => zeroOf(page), [page]);
+  const layout = useMemo(() => (prefs.guides ? cells(page) : []), [page.layout, page.trim, prefs.guides, S]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ownGuides = useMemo(() => (prefs.guides ? (page.guides ?? []).map((g) => ({ ...g, at: guideAt(page, g) })) : []), [page.guides, page.trim, prefs.guides, S]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Edges and middles of everything else, to line up with. */
-  const targets = useMemo(() => {
-    const out = { x: [] as number[], y: [] as number[] };
-    const add = (b: Box) => { const v = mapBox(b, S); out.x.push(v[0], (v[0] + v[2]) / 2, v[2]); out.y.push(v[1], (v[1] + v[3]) / 2, v[3]); };
-    add(page.trim); add(page.bleed);
-    for (const o of page.objects.slice(-400)) if (!sel.has(o.id) && !o.hidden) add(bounds(o));
+  const targets = useMemo((): Targets => {
+    const out: Targets = { x: [], y: [], boxes: [], ...(prefs.snapGrid ? { grid: { size: prefs.gridSize, from: zero } } : {}) };
+    const add = (v: Box) => { out.x.push(v[0], (v[0] + v[2]) / 2, v[2]); out.y.push(v[1], (v[1] + v[3]) / 2, v[3]); };
+    if (prefs.snapGuides) {
+      for (const g of ownGuides) out[g.axis].push(g.at);
+      const m = marginBox(page);
+      if (m && prefs.guides) { add(m); layout.forEach(add); }
+    }
+    if (prefs.snapObjects) {
+      add(mapBox(page.trim, S)); add(mapBox(page.bleed, S));
+      const units = new Map<string, Box>();
+      for (const o of page.objects.slice(-400)) if (!sel.has(o.id) && !o.hidden) {
+        const b = mapBox(bounds(o), S);
+        add(b);
+        const k = o.groups[inside.length] ?? o.id;
+        const u = units.get(k);
+        units.set(k, u ? [Math.min(u[0], b[0]), Math.min(u[1], b[1]), Math.max(u[2], b[2]), Math.max(u[3], b[3])] : b);
+      }
+      // A background is not a neighbour.
+      const t = mapBox(page.trim, S);
+      out.boxes = [...units.values()].filter((b) => !(b[2] - b[0] > 0.9 * (t[2] - t[0]) && b[3] - b[1] > 0.9 * (t[3] - t[1])));
+    }
     return out;
-  }, [page, sel, S]);
-  const snap = (b: Box, reach: number, free: boolean) => {
-    if (free) return { dx: 0, dy: 0, x: [], y: [] };
-    const near = (list: number[], edges: number[]) => {
-      let best: { d: number; to: number } | undefined;
-      for (const to of list) for (const e of edges) { const d = to - e; if (Math.abs(d) < reach && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, to }; }
-      return best;
-    };
-    const [x, y] = [near(targets.x, [b[0], (b[0] + b[2]) / 2, b[2]]), near(targets.y, [b[1], (b[1] + b[3]) / 2, b[3]])];
-    return { dx: x?.d ?? 0, dy: y?.d ?? 0, x: x ? [x.to] : [], y: y ? [y.to] : [] };
+  }, [page, sel, S, inside.length, ownGuides, layout, prefs, zero]);
+  const snap = (b: Box, reach: number, free: boolean) => (free ? { ...NO_LINES, dx: 0, dy: 0 } : snapBox(b, targets, reach));
+  const snapPoint = (v: Pt, free: boolean): Pt => { const s = snap([v.x, v.y, v.x, v.y], 6 / viewRef.current.k, free); setGuides({ x: s.x, y: s.y, even: [] }); return { x: v.x + s.dx, y: v.y + s.dy }; };
+  /** Everything worth measuring from. Only made when a measuring tool is in use. */
+  const measuring = tool === "measure" || tool === "protractor";
+  const corner = useMemo(() => {
+    if (!measuring) return [];
+    const box = (b: Box) => boxCorners(b);
+    const out = [...box(mapBox(page.trim, S)), ...layout.flatMap(box)];
+    for (const x of ownGuides) for (const y of ownGuides) if (x.axis === "x" && y.axis === "y") out.push({ x: x.at, y: y.at });
+    for (const o of page.objects) { if (out.length > 20_000) break; if (!o.hidden) out.push(...pointsOf(o, S, mapBox(bounds(o), S))); }
+    return out;
+  }, [measuring, page, S, layout, ownGuides]);
+  /** To a corner or point nearby, else in line with something. */
+  const stick = (v: Pt, touch: boolean, free: boolean): Pt => {
+    if (free) { setGuides(NO_LINES); return v; }
+    let best: { d: number; p: Pt } | undefined;
+    const reach = (touch ? 16 : 8) / viewRef.current.k;
+    for (const c of corner) { const d = distance(c, v); if (d < reach && (!best || d < best.d)) best = { d, p: c }; }
+    if (best) { setGuides({ ...NO_LINES, dot: best.p }); return best.p; }
+    return snapPoint(v, false);
   };
-  const snapPoint = (v: Pt, free: boolean): Pt => { const s = snap([v.x, v.y, v.x, v.y], 6 / viewRef.current.k, free); setGuides({ x: s.x, y: s.y }); return { x: v.x + s.dx, y: v.y + s.dy }; };
 
   // --------------------------------------------------------------- pointers
 
@@ -304,6 +358,34 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     }
     return best?.h;
   };
+  const ruled = props.rule && (props.rule.kind === "tape") === (tool === "measure") ? props.rule : undefined;
+  const rulePart = (q: Pt, touch: boolean): RulePart | undefined => {
+    if (!ruled || !measuring) return undefined;
+    const ends = (ruled.kind === "tape" ? ["a", "b"] : ["b", "a", "c"]) as RulePart[];
+    return ends.map((k) => ({ k, d: dist(px((ruled as Extract<Rule, { kind: "angle" }>)[k]), q) })).filter((e) => e.d < (touch ? 24 : 10)).sort((x, y) => x.d - y.d)[0]?.k;
+  };
+  const guideNear = (q: Pt, touch: boolean) => (page.guidesLocked || tool !== "select" ? undefined
+    : ownGuides.map((g) => ({ g, d: Math.abs(g.axis === "x" ? px({ x: g.at, y: 0 }).x - q.x : px({ x: 0, y: g.at }).y - q.y) })).filter((e) => e.d < (touch ? 14 : 4)).sort((a, b) => a.d - b.d)[0]?.g);
+  /** Moves the lines on the rulers that follow the pointer. */
+  const pointer = (q: Pt | undefined) => rulers.current?.querySelectorAll<SVGElement>("[data-here]").forEach((l) => { const x = l.dataset.here === "x"; l.style.transform = q ? (x ? `translateX(${q.x}px)` : `translateY(${q.y}px)`) : "translate(-9px, -9px)"; });
+  /** Somewhere a guide can lie: near something, or with Shift on a mark of the ruler. */
+  const guidePlace = (axis: "x" | "y", v: Pt, e: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
+    const at = v[axis];
+    if (e.shiftKey) { const t = ticksFor(prefs.unit, viewRef.current.k); const s = t.major / t.parts; return Math.round((at - zero[axis]) / s) * s + zero[axis]; }
+    if (e.altKey || e.ctrlKey || e.metaKey) return at;
+    const s = snap(axis === "x" ? [at, -1e9, at, -1e9] : [-1e9, at, -1e9, at], 5 / viewRef.current.k, false);
+    return at + (axis === "x" ? s.dx : s.dy);
+  };
+  const fromRuler = (what: "x" | "y" | "zero", e: React.PointerEvent) => {
+    if (fingers.current.size || e.button > 0) return;
+    const q = local(e);
+    if (e.pointerType === "touch") { fingers.current.set(e.pointerId, q); pinched.current = false; }
+    moved.current = false;
+    startPx.current = q;
+    area.current!.setPointerCapture(e.pointerId);
+    const v = toView(q);
+    setDrag(what === "zero" ? { kind: "zero", now: v } : { kind: "guide", axis: what, at: v[what], off: true });
+  };
   const reachPt = (touch: boolean) => (touch ? 10 : 3) / viewRef.current.k;
 
   const down = (e: React.PointerEvent) => {
@@ -314,7 +396,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
       if (fingers.current.size > 1) {
         // A second finger always means moving the view: whatever the first one began is dropped.
         pinched.current = true;
-        if (dragRef.current.kind !== "none") { if (dragRef.current.kind === "pen") setPen(penRef.current.slice(0, -1)); showLive(undefined); setBent(undefined); bentRef.current = undefined; setGuides({ x: [], y: [] }); setDrag({ kind: "none" }); if (lifted.current?.childNodes.length) { drop(); const s = shown.current; if (s) void redraw(s, ++wanted.current); } }
+        if (dragRef.current.kind !== "none") { if (dragRef.current.kind === "pen") setPen(penRef.current.slice(0, -1)); showLive(undefined); setBent(undefined); bentRef.current = undefined; setGuides(NO_LINES); setDrag({ kind: "none" }); if (lifted.current?.childNodes.length) { drop(); const s = shown.current; if (s) void redraw(s, ++wanted.current); } }
         return;
       }
       pinched.current = false;
@@ -323,6 +405,12 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     if (e.button === 1 || tool === "hand" || space.current) { e.preventDefault(); return setDrag({ kind: "pan", from: viewRef.current, start: q }); }
     if (e.button > 0) return;
     const v = toView(q);
+    if (measuring) {
+      const part = rulePart(q, touch);
+      if (part) return setDrag({ kind: "rule", now: ruled!, part, fresh: false });
+      const s = stick(v, touch, e.altKey);
+      return setDrag(tool === "measure" ? { kind: "rule", now: { kind: "tape", a: s, b: s }, part: "b", fresh: true } : { kind: "rule", now: { kind: "angle", c: s, a: s, b: s }, part: "a", fresh: true });
+    }
     if (tool === "rect" || tool === "ellipse" || tool === "line") { const s = snapPoint(v, e.altKey); return setDrag({ kind: "shape", start: s, now: s, what: tool }); }
     if (tool === "text") return setDrag({ kind: "none" });
     if (tool === "pen") {
@@ -342,6 +430,8 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     const hit = topAt(page.objects, pt, reachPt(touch));
     // Anywhere on what is chosen moves it, also where something else lies on top.
     const onSel = tool === "select" ? [...chosen].reverse().find((o) => isOn(o, pt, reachPt(touch))) : undefined;
+    const g = guideNear(q, touch);
+    if (g && !onSel && (!touch || g.id === props.guide)) return setDrag({ kind: "guide", axis: g.axis, id: g.id, at: g.at, off: false });
     const grab = onSel && !e.shiftKey ? onSel : hit;
     if (grab && tool === "select" && (sel.has(grab.id) || (!touch && !e.shiftKey && !props.several))) {
       const wasOn = sel.has(grab.id);
@@ -364,8 +454,8 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
       let [dx, dy] = [v.x - d.start.x, v.y - d.start.y];
       if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
       const s = snap([d.box[0] + dx, d.box[1] + dy, d.box[2] + dx, d.box[3] + dy], reach, free);
-      if (e.shiftKey) { if (dx === 0) { s.dx = 0; s.x = []; } else { s.dy = 0; s.y = []; } }
-      setGuides({ x: s.x, y: s.y });
+      if (e.shiftKey) { if (dx === 0) { s.dx = 0; s.x = []; } else { s.dy = 0; s.y = []; } s.even = []; }
+      setGuides({ x: s.x, y: s.y, even: s.even });
       return move(dx + s.dx, dy + s.dy);
     }
     if (d.kind === "rotate") {
@@ -394,7 +484,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
         s.x = []; s.y = [];
       }
       const safe = (n: number) => (Math.abs(n) < small ? small * (n < 0 ? -1 : 1) : n);
-      setGuides({ x: s.x, y: s.y });
+      setGuides({ x: s.x, y: s.y, even: [] });
       return scaleAbout(safe(sx), safe(sy), o);
     }
     return undefined;
@@ -418,9 +508,19 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
       fingers.current.set(e.pointerId, q);
     }
     if (pinched.current) return;
+    if (!touch) pointer(q);
     const d = dragRef.current;
     if (d.kind === "none") {
       if (touch || e.buttons) return;
+      if (measuring) { stick(toView(q), false, e.altKey); return; }
+      const near = tool === "select" && !handleAt(q, false) ? guideNear(q, false) : undefined;
+      area.current!.dataset.guide = near?.axis ?? "";
+      if (tool === "select" && e.altKey && frame) {
+        const o = topAt(page.objects, toPage(q), reachPt(false));
+        const ids = new Set(o ? unitOf(page.objects, o, inside) : []);
+        const other = o && !sel.has(o.id) ? mapBox(boundsOf(page.objects.filter((x) => ids.has(x.id))), S) : mapBox(page.trim, S);
+        setSpaces(gapsBetween(frame, other));
+      } else if (spaces.length) setSpaces([]);
       if (tool === "pen" && penRef.current.length) setPenAt(snapPoint(toView(q), e.altKey));
       if (tool === "select" || tool === "nodes") {
         const o = handleAt(q, false) ? undefined : topAt(page.objects, toPage(q), reachPt(false));
@@ -434,6 +534,24 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     const v = toView(q);
     if (d.kind === "pan") { fitted.current = false; apply({ ...d.from, x: d.from.x + q.x - d.start.x, y: d.from.y + q.y - d.start.y }); return; }
     if (d.kind === "marquee") return setDrag({ ...d, now: v });
+    if (d.kind === "zero") return setDrag({ kind: "zero", now: stickZero(v, e.altKey) });
+    if (d.kind === "guide") {
+      const off = q.x < (d.axis === "x" ? edge : 0) || q.y < (d.axis === "y" ? edge : 0) || q.x > box.current.w || q.y > box.current.h;
+      return setDrag({ ...d, at: guidePlace(d.axis, v, e), off });
+    }
+    if (d.kind === "rule") {
+      let n = stick(v, touch, e.altKey);
+      const r = d.now;
+      const turned = (from: Pt, step: number): Pt => { setGuides(NO_LINES); const a = (Math.round(heading(from, v) / step) * step * Math.PI) / 180; const l = distance(from, v); return { x: from.x + Math.cos(a) * l, y: from.y + Math.sin(a) * l }; };
+      if (r.kind === "tape") {
+        if (e.shiftKey) n = turned(d.part === "a" ? r.b : r.a, 45);
+        return setDrag({ ...d, now: { ...r, [d.part]: n } });
+      }
+      if (d.part === "c") return setDrag({ ...d, now: mapRule(r, move(n.x - r.c.x, n.y - r.c.y)) });
+      if (e.shiftKey) n = turned(r.c, 15);
+      // The second arm starts out level, so the first drag already gives an angle.
+      return setDrag({ ...d, now: { ...r, [d.part]: n, ...(d.fresh ? { b: { x: r.c.x + Math.max(distance(r.c, n), 40 / viewRef.current.k), y: r.c.y } } : {}) } });
+    }
     if (d.kind === "shape") {
       let n = snapPoint(v, e.altKey);
       if (e.shiftKey) {
@@ -461,7 +579,8 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     if (pinched.current) { if (!fingers.current.size) pinched.current = false; return; }
     const d = dragRef.current;
     const q = local(e);
-    setGuides({ x: [], y: [] });
+    setGuides(NO_LINES);
+    setSpaces([]);
     setDrag({ kind: "none" });
     if (e.type === "pointercancel") { showLive(undefined); setBent(undefined); drop(); if (shown.current) void redraw(shown.current, ++wanted.current); return; }
     if (e.button > 0) return;
@@ -471,6 +590,16 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
       const ids = new Set(d.add ? sel : []);
       for (const o of page.objects) if (!o.hidden && !o.locked && overlaps(m, bounds(o)) && touches(o, m)) for (const id of unitOf(page.objects, o, inside)) ids.add(id);
       return props.onSelect(ids, inside);
+    }
+    if (d.kind === "rule") return props.onRule(d.now);
+    if (d.kind === "zero") { const t = seenBox(page); return props.onChange({ ...page, zero: { x: d.now.x - t[0], y: d.now.y - t[1] } }); }
+    if (d.kind === "guide") {
+      const rest = (page.guides ?? []).filter((g) => g.id !== d.id);
+      if (d.off) { if (d.id) { props.onChange({ ...page, guides: rest }); props.onGuide(undefined); } return; }
+      const t = seenBox(page);
+      const g = { id: d.id ?? newId(), axis: d.axis, at: d.at - t[d.axis === "x" ? 0 : 1] };
+      props.onChange({ ...page, guides: d.id ? page.guides!.map((x) => (x.id === d.id ? g : x)) : [...rest, g] });
+      return props.onGuide(g.id);
     }
     if (d.kind === "shape") {
       if (dist(d.start, d.now) * viewRef.current.k < 4) return;
@@ -490,6 +619,9 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
   };
 
   const tap = (q: Pt, touch: boolean, e: React.PointerEvent, d: Drag) => {
+    if (d.kind === "zero") return props.onCorner();
+    if (d.kind === "guide") return d.id ? props.onGuide(d.id) : undefined;
+    if (measuring) { if (d.kind === "rule" && d.fresh) props.onRule(undefined); return; }
     const t = e.timeStamp;
     const twice = t - lastTap.current.t < 350 && dist(q, lastTap.current) < 24;
     lastTap.current = twice ? { t: 0, x: 0, y: 0 } : { t, ...q };
@@ -513,6 +645,8 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     }
     if (twice && hit && sel.has(hit.id)) return props.onEnter(hit);
     if (!hit) {
+      const g = touch ? guideNear(q, true) : undefined;
+      if (g) return props.onGuide(g.id);
       if (touch && twice) { if (fitted.current) zoomAt(q.x, q.y, 2.5); else fit(); return; }
       if (!e.shiftKey && !props.several) props.onSelect([], []);
       return;
@@ -556,6 +690,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
   }, [apply, zoomAt]);
 
   useImperativeHandle(handle, () => ({
+    ink: (groups) => inkBoxes(engine, pageIndex, page, S, groups),
     fit,
     zoom: (f) => zoomAt(box.current.w / 2, box.current.h / 2, f),
     finishPen: () => finishPen(false),
@@ -563,7 +698,9 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     dropPenPoint: () => setPen(penRef.current.slice(0, -1)),
     middle: () => toPage({ x: box.current.w / 2, y: box.current.h / 2 }),
     picture: () => thumbnail(paper.current?.firstElementChild as HTMLCanvasElement | null, drawnAt.current, mapBox(page.trim, S), box.current),
-  }), [fit, zoomAt, finishPen, page.trim, S]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [fit, zoomAt, finishPen, page, S]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const stickZero = (v: Pt, free: boolean) => snapPoint(v, free);
 
   // ----------------------------------------------------------------- marks
 
@@ -583,15 +720,36 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
   const bm = bending ? mul(mul(bending.m, S), V) : undefined;
   const at2 = (q: Pt) => at(bm!, q.x, q.y);
   const penPx = (q: Pt) => at(V, q.x, q.y);
+  const shownRule = drag.kind === "rule" ? drag.now : measuring ? ruled : undefined;
+  const u = prefs.unit;
+  /** Numbers beside whatever is being done. */
+  const notes: Array<{ x: number; y: number; text: string; main?: boolean; mid?: boolean }> = [];
+  const beside = (p: Pt, text: string) => { const c = at(V, p.x, p.y); notes.push({ x: c.x + 12, y: c.y + 12, text }); };
+  if (live && frame) {
+    const b = mapBox(frame, live);
+    if (drag.kind === "move") beside({ x: b[2], y: b[3] }, `X ${say(b[0] - zero.x, u)}  Y ${say(b[1] - zero.y, u)}`);
+    if (drag.kind === "scale") beside({ x: b[2], y: b[3] }, `${say(b[2] - b[0], u)} × ${say(b[3] - b[1], u)}`);
+    if (drag.kind === "rotate") beside({ x: b[2], y: b[3] }, sayAngle((Math.atan2(live[1], live[0]) * 180) / Math.PI));
+  }
+  if (drag.kind === "shape" && distance(drag.start, drag.now) > 0) { const t = readTape({ a: drag.start, b: drag.now }); beside({ x: Math.max(drag.start.x, drag.now.x), y: Math.max(drag.start.y, drag.now.y) }, drag.what === "line" ? `${say(t.length, u)}  ${sayAngle(t.slope)}` : `${say(t.across, u)} × ${say(t.down, u)}`); }
+  if (drag.kind === "guide") { const c = at(V, drag.at, drag.at); notes.push(drag.axis === "x" ? { x: c.x + 8, y: edge + 10, text: drag.off ? "Remove" : say(drag.at - zero.x, u) } : { x: edge + 10, y: c.y + 8, text: drag.off ? "Remove" : say(drag.at - zero.y, u) }); }
+  for (const g of [...spaces, ...(drag.kind === "move" ? guides.even : [])]) { const c = at(V, (g.a.x + g.b.x) / 2, (g.a.y + g.b.y) / 2); notes.push({ x: c.x, y: c.y, text: say(distance(g.a, g.b), u), mid: true }); }
+  if (shownRule) {
+    if (shownRule.kind === "tape") { const [a, b] = [penPx(shownRule.a), penPx(shownRule.b)]; if (dist(a, b) > 3) { const l = dist(a, b); const side = b.x >= a.x ? 1 : -1; notes.push({ x: (a.x + b.x) / 2 + (((b.y - a.y) / l) * 46) * side, y: (a.y + b.y) / 2 - ((Math.abs(b.x - a.x) / l) * 18), text: say(distance(shownRule.a, shownRule.b), u), main: true, mid: true }); } }
+    else { const c = penPx(shownRule.c); const mid = ((heading(shownRule.c, shownRule.a) + sweep(shownRule) / 2) * Math.PI) / 180; if (distance(shownRule.c, shownRule.a) * view.k > 3) notes.push({ x: c.x + Math.cos(mid) * 46, y: c.y + Math.sin(mid) * 46, text: sayAngle(readAngle(shownRule)), main: true, mid: true }); }
+  }
 
   return (
     <div className="canvas draw-canvas" data-tool={tool}>
-      <div className="canvas-area" ref={area} data-testid="draw-canvas" role="application" aria-label="Drawing" onPointerDown={downAny} onPointerMove={onMove} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => setHover(new Set())} onContextMenu={(e) => e.preventDefault()}>
+      <div className="canvas-area" ref={area} data-testid="draw-canvas" role="application" aria-label="Drawing" onPointerDown={downAny} onPointerMove={onMove} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { setHover(new Set()); pointer(undefined); setSpaces([]); if (measuring && dragRef.current.kind === "none") setGuides(NO_LINES); }} onContextMenu={(e) => e.preventDefault()}>
         <div ref={paper} className="draw-layer" />
         <div ref={lifted} className="draw-layer" />
         <svg className="draw-marks" width={size.w} height={size.h} aria-hidden="true">
+          {prefs.grid && <path className="mark-grid" d={gridPath(size, view, zero, prefs.gridSize)} />}
           <polygon className="mark-bleed" points={boxPx(mapBox(page.bleed, S))} />
           <polygon className="mark-trim" points={boxPx(mapBox(page.trim, S))} />
+          {layout.map((c) => <polygon key={c.join()} className="mark-margin" points={boxPx(c)} />)}
+          {ownGuides.map((g) => { if (drag.kind === "guide" && drag.id === g.id) return null; const c = at(V, g.at, g.at); return <line key={g.id} className={g.id === props.guide ? "mark-own on" : "mark-own"} data-guide={g.axis} {...(g.axis === "x" ? { x1: c.x, x2: c.x, y1: 0, y2: size.h } : { y1: c.y, y2: c.y, x1: 0, x2: size.w })} />; })}
           {drag.kind === "none" && hover.size > 0 && <g className="mark-hover" transform={css(SV)}>{page.objects.filter((o) => hover.has(o.id) && !sel.has(o.id)).slice(0, 80).map(outline)}</g>}
           {chosen.length > 0 && chosen.length <= 80 && !bending && <g className="mark-on" transform={css(mul(S, LV))}>{chosen.map(outline)}</g>}
           {hs && <polygon className="mark-frame" points={hs.map((c) => `${c.x},${c.y}`).join(" ")} />}
@@ -613,10 +771,17 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
           </>}
           {drag.kind === "marquee" && <polygon className="mark-marquee" points={boxPx(pointsBox([drag.start, drag.now]))} />}
           {drag.kind === "shape" && <path className="mark-path" d={toSvgPath(mapSegs(drag.what === "line" ? [{ op: "M", ...drag.start }, { op: "L", ...drag.now }] : (drag.what === "rect" ? rectSegs : ellipseSegs)(pointsBox([drag.start, drag.now])), V))} />}
-          {drag.kind !== "none" && guides.x.map((x) => <line key={`x${x}`} className="mark-guide" x1={x * view.k + view.x} x2={x * view.k + view.x} y1={0} y2={size.h} />)}
-          {drag.kind !== "none" && guides.y.map((y) => <line key={`y${y}`} className="mark-guide" y1={y * view.k + view.y} y2={y * view.k + view.y} x1={0} x2={size.w} />)}
+          {drag.kind === "guide" && !drag.off && (() => { const c = at(V, drag.at, drag.at); return <line className="mark-own on" {...(drag.axis === "x" ? { x1: c.x, x2: c.x, y1: 0, y2: size.h } : { y1: c.y, y2: c.y, x1: 0, x2: size.w })} />; })()}
+          {drag.kind === "zero" && (() => { const c = at(V, drag.now.x, drag.now.y); return <path className="mark-own on" d={`M${c.x} 0V${size.h}M0 ${c.y}H${size.w}`} />; })()}
+          {[...spaces, ...(drag.kind === "move" ? guides.even : [])].map((g, i) => { const [a, b] = [at(V, g.a.x, g.a.y), at(V, g.b.x, g.b.y)]; const u = g.a.y === g.b.y; return <path key={i} className="mark-space" d={`M${a.x} ${a.y}L${b.x} ${b.y}` + [a, b].map((p) => (u ? `M${p.x} ${p.y - 4}v8` : `M${p.x - 4} ${p.y}h8`)).join("")} />; })}
+          {shownRule && <RuleMarks rule={shownRule} px={(p) => at(V, p.x, p.y)} />}
+          {guides.dot && (() => { const c = at(V, guides.dot.x, guides.dot.y); return <rect className="mark-dot" x={c.x - 5} y={c.y - 5} width={10} height={10} />; })()}
+          {(drag.kind !== "none" || measuring) && guides.x.map((x) => <line key={`x${x}`} className="mark-guide" x1={x * view.k + view.x} x2={x * view.k + view.x} y1={0} y2={size.h} />)}
+          {(drag.kind !== "none" || measuring) && guides.y.map((y) => <line key={`y${y}`} className="mark-guide" y1={y * view.k + view.y} y2={y * view.k + view.y} x1={0} x2={size.w} />)}
         </svg>
+        {notes.map((n, i) => <span key={i} className={n.main ? "hud main" : "hud"} style={{ left: Math.min(Math.max(n.x, edge + 4), size.w - 8), top: Math.min(Math.max(n.y, edge + 4), size.h - 26), ...(n.x > size.w - 110 && !n.mid ? { transform: "translateX(-100%)" } : n.mid ? { transform: "translate(-50%, -50%)" } : {}) }}>{n.text}</span>)}
       </div>
+      {prefs.rulers && size.w > 0 && <Rulers ref={rulers} w={size.w} h={size.h} view={view} zero={drag.kind === "zero" ? drag.now : zero} unit={prefs.unit} band={frame && mapBox(frame, L)} onStart={fromRuler} />}
       {failed && <p className="draw-failed" role="alert">This page could not be shown. Undo the last change.</p>}
       <div className="canvas-zoom" role="group" aria-label="Zoom">
         <button type="button" onClick={() => zoomAt(size.w / 2, size.h / 2, 1 / 1.4)} aria-label="Zoom out">−</button>
@@ -627,6 +792,78 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
   );
 });
 const ROTATE_PX = 24;
+
+/** Lines shown while something snaps. */
+interface Lines { x: number[]; y: number[]; even: Array<{ a: Pt; b: Pt }>; dot?: Pt }
+const NO_LINES: Lines = { x: [], y: [], even: [] };
+
+/** Guides, margins and the zero point are not in the picture. */
+const samePicture = (a: PageModel, b: PageModel) => a === b || (a.objects === b.objects && a.media === b.media && a.trim === b.trim && a.bleed === b.bleed && a.rotate === b.rotate);
+
+function gridPath(size: { w: number; h: number }, v: View, zero: Pt, step: number): string {
+  let s = step * v.k;
+  // Too dense to see: only every second, fourth … line.
+  while (s < 6) s *= 2;
+  const [x0, y0] = [(zero.x * v.k + v.x) % s, (zero.y * v.k + v.y) % s];
+  let d = "";
+  for (let x = x0; x < size.w; x += s) d += `M${x.toFixed(1)} 0V${size.h}`;
+  for (let y = y0; y < size.h; y += s) d += `M0 ${y.toFixed(1)}H${size.w}`;
+  return d;
+}
+
+/** The tape with its ends, or the protractor with its scale. */
+function RuleMarks({ rule, px }: { rule: Rule; px: (p: Pt) => Pt }) {
+  const [a, b] = [px(rule.a), px(rule.b)];
+  if (rule.kind === "tape") {
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (l < 1) return null;
+    const [nx, ny] = [(-(b.y - a.y) / l) * 7, ((b.x - a.x) / l) * 7];
+    return <g>
+      {Math.abs(a.x - b.x) > 12 && Math.abs(a.y - b.y) > 12 && <path className="mark-legs" d={`M${a.x} ${a.y}H${b.x}V${b.y}`} />}
+      <path className="mark-tape" d={`M${a.x} ${a.y}L${b.x} ${b.y}` + [a, b].map((p) => `M${p.x - nx} ${p.y - ny}L${p.x + nx} ${p.y + ny}`).join("")} />
+      {[a, b].map((p, i) => <circle key={i} className="mark-grab" data-rule={i ? "b" : "a"} cx={p.x} cy={p.y} r={5} />)}
+    </g>;
+  }
+  const c = px(rule.c);
+  const from = heading(c, a);
+  const by = sweep({ c, a, b });
+  const R = Math.max(70, Math.min(130, distance(c, a)));
+  const way = by < 0 ? -1 : 1;
+  // The scale starts at the first arm and runs towards the second, so it is read like a real one.
+  const marks = Array.from({ length: 37 }, (_, i) => { const t = ((from + way * i * 5) * Math.PI) / 180; const s = i % 6 === 0 ? 12 : i % 2 === 0 ? 8 : 5; return { i, d: `M${c.x + Math.cos(t) * R} ${c.y + Math.sin(t) * R}L${c.x + Math.cos(t) * (R - s)} ${c.y + Math.sin(t) * (R - s)}`, x: c.x + Math.cos(t) * (R - 22), y: c.y + Math.sin(t) * (R - 22) }; });
+  const d = (segs: Seg[]) => toSvgPath(segs);
+  return <g>
+    <path className="mark-scale" d={`${d(arc(c, R, from, way * 180))}L${c.x + Math.cos((from * Math.PI) / 180) * R} ${c.y + Math.sin((from * Math.PI) / 180) * R}`} />
+    <path className="mark-scale-lines" d={marks.map((m) => m.d).join("")} />
+    {marks.filter((m) => m.i % 6 === 0).map((m) => <text key={m.i} className="mark-degrees" x={m.x} y={m.y + 3.5}>{m.i * 5}</text>)}
+    <path className="mark-tape" d={`M${a.x} ${a.y}L${c.x} ${c.y}L${b.x} ${b.y}${d(arc(c, 26, from, by))}`} />
+    {([["a", a], ["b", b], ["c", c]] as const).map(([k, p]) => <circle key={k} className="mark-grab" data-rule={k} cx={p.x} cy={p.y} r={k === "c" ? 4 : 6} />)}
+  </g>;
+}
+
+/** Draws each group on its own and looks where it left something. */
+async function inkBoxes(engine: Engine, index: number, page: PageModel, S: Mat, groups: ReadonlyArray<ReadonlySet<string>>): Promise<Array<Box | undefined>> {
+  const out: Array<Box | undefined> = [];
+  for (const ids of groups) {
+    const on = page.objects.filter((o) => ids.has(o.id));
+    const b = mapBox(boundsOf(on), S);
+    // Room for strokes and for accents that rise above the text's box.
+    const stroke = 2 + Math.max(...on.map((o) => Math.max(strokeWidth(o) * 2, o.kind === "text" ? textSize(o) * 0.4 : 0)));
+    const [w, h] = [b[2] - b[0] + 2 * stroke, b[3] - b[1] + 2 * stroke];
+    // Fine enough to place things to a few hundredths of a millimetre.
+    const k = Math.min(24, 1400 / Math.max(w, h));
+    const s = await Shown.load(await engine.preview(index, { ...page, objects: on }), index);
+    try {
+      const c = await s.draw({ k, x: (stroke - b[0]) * k, y: (stroke - b[1]) * k }, w * k, h * k, false);
+      const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
+      let [x0, y0, x1, y1] = [Infinity, Infinity, -1, -1];
+      for (let y = 0, i = 3; y < c.height; y++) for (let x = 0; x < c.width; x++, i += 4) if (data[i]! > 100) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      const f = (k * c.width) / (w * k);
+      out.push(x1 < 0 ? undefined : [b[0] - stroke + x0 / f, b[1] - stroke + y0 / f, b[0] - stroke + (x1 + 1) / f, b[1] - stroke + (y1 + 1) / f]);
+    } finally { s.close(); }
+  }
+  return out;
+}
 
 /** Still inside the group that was opened, or out of it again? */
 const within = (o: Obj, inside: readonly string[]): readonly string[] => (inside.every((g, i) => o.groups[i] === g) ? inside : []);

@@ -35,8 +35,10 @@ for (const width of [320, 390])
     expect((await box(".mark-trim"))!.width).toBeGreaterThan(wide * 1.5);
     await page.getByRole("tab", { name: "Properties" }).tap();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".drawing button, .drawing input:not([type=file]):not([type=checkbox])")].filter((b) => b.offsetParent && !b.classList.contains("link")).map((b) => ({ n: b.getAttribute("aria-label") ?? b.textContent, w: b.offsetWidth, h: b.offsetHeight })).filter((b) => b.h < 40 || b.w < (innerWidth < 360 ? 28 : 36)));
+    const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".drawing button, .drawing input:not([type=file]):not([type=checkbox])")].filter((b) => b.offsetParent && !b.matches(".link, .ruler-corner")).map((b) => ({ n: b.getAttribute("aria-label") ?? b.textContent, w: b.offsetWidth, h: b.offsetHeight })).filter((b) => b.h < 40 || b.w < (innerWidth < 360 ? 28 : 36)));
     expect(small).toEqual([]);
+    // The corner of the rulers looks small, but takes a tap 38 px in.
+    expect(await page.evaluate(() => { const r = document.querySelector(".ruler-corner")!.getBoundingClientRect(); return document.elementFromPoint(r.left + 38, r.top + 38)?.className; })).toBe("ruler-corner");
   });
 
 it("shows every button on tablets and on a phone held sideways", async () => {

@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Arrange, type ArrangeState } from "./Arrange";
 import { ColourEditor } from "./ColourEditor";
-import { Icon, IconButton, NumField, Slider } from "./controls";
-import { isShape, makeMask, removeMask, resizePage, resolution, samePaint, swatches } from "./edits";
+import { Icon, IconButton, LengthField, NumField, Slider } from "./controls";
+import { isShape, makeMask, removeMask, resolution, samePaint, swatches } from "./edits";
 import type { Engine } from "./engine";
+import { zeroOf } from "./layout";
+import { outlineOf } from "./measure";
 import { joinShapes, type Join } from "./paper";
 import {
-  align, boundsOf, duplicate, fillOf, group, inverse, mapBox, mapIn, meanScale, move, mul, nodes, reorder, removeNode, rotateAbout, boxCentre, scaleAbout, setFill, setStroke, strokeOf, textSize, toggleNode, transformIn, ungroup, viewMatrix, addNode, at, PT_PER_MM,
-  type Align, type Anchor, type Mat, type Obj, type PageModel, type Paint, type PathObj, type TextObj,
+  boundsOf, duplicate, fillOf, group, inverse, mapBox, mapIn, meanScale, move, mul, nodes, reorder, removeNode, rotateAbout, boxCentre, scaleAbout, setFill, setStroke, strokeOf, textSize, toggleNode, transformIn, ungroup, viewMatrix, addNode, at,
+  type Anchor, type Box, type Mat, type Obj, type PageModel, type Paint, type PathObj, type TextObj,
 } from "./model";
 import { asBlock, blockText, prettyFont, reflow, setAnchor, setFont, setSize, setText, setTracking } from "./text";
+import { say, UNITS, useUnit } from "./units";
 
+export type Pin = readonly [number, number];
 export interface Edit { page: PageModel; ids?: Iterable<string> }
 interface Props {
   engine: Engine;
@@ -24,6 +29,14 @@ interface Props {
   onNode: (i: number | undefined) => void;
   apply: (e: Edit, field?: string) => void;
   select: (ids: Iterable<string>) => void;
+  /** The point of the box that X, Y, sizes and turning go by, from 0,0 (top left) to 1,1. */
+  pin: Pin;
+  onPin: (p: Pin) => void;
+  arrange: ArrangeState;
+  onArrange: (s: ArrangeState) => void;
+  /** The object chosen last. */
+  last: string | undefined;
+  ink: (groups: ReadonlyArray<ReadonlySet<string>>) => Promise<Array<Box | undefined>>;
   onReplaceImage: (id: string) => void;
   onAddFont: () => void;
   onProblem: (m: string) => void;
@@ -34,44 +47,23 @@ const same = <T,>(list: readonly T[], eq: (a: T, b: T) => boolean = Object.is): 
 export function Properties(props: Props) {
   const { page, sel } = props;
   const on = useMemo(() => page.objects.filter((o) => sel.has(o.id)), [page.objects, sel]);
-  return on.length ? <Chosen {...props} on={on} /> : <PagePanel {...props} />;
-}
-
-function PagePanel({ page, engine, apply }: Props) {
-  const turned = page.rotate % 180 !== 0;
-  const [a, b] = [(page.trim[2] - page.trim[0]) / PT_PER_MM, (page.trim[3] - page.trim[1]) / PT_PER_MM];
-  const [w, h] = turned ? [b, a] : [a, b];
-  const bleed = Math.max(0, Math.min(page.trim[0] - page.bleed[0], page.trim[1] - page.bleed[1], page.bleed[2] - page.trim[2], page.bleed[3] - page.trim[3])) / PT_PER_MM;
-  const size = (nw: number, nh: number, nb: number) => apply({ page: resizePage(page, nw * PT_PER_MM, nh * PT_PER_MM, nb * PT_PER_MM) });
-  const fonts = useMemo(() => { const used = new Set(page.objects.flatMap((o) => (o.kind === "text" ? o.runs.map((r) => r.font) : []))); return [...new Set([...used].map((k) => prettyFont(engine.font(k).name)))].sort(); }, [page.objects, engine]);
-  return (
-    <div className="fields props">
-      <p className="hint">Tap something in the drawing to change it. Double-tap text to edit it, or a group to go inside.</p>
-      <h3>Page</h3>
-      <div className="grid three">
-        <NumField label="Width" name="Finished width" unit="mm" value={w} min={3} max={3000} onSet={(v) => size(v, h, bleed)} />
-        <NumField label="Height" name="Finished height" unit="mm" value={h} min={3} max={3000} onSet={(v) => size(w, v, bleed)} />
-        <NumField label="Bleed" name="Bleed" unit="mm" value={bleed} min={0} max={50} onSet={(v) => size(w, h, v)} />
-      </div>
-      <p className="hint">The finished size after cutting, and how far the background runs past it.</p>
-      <p className="hint">{page.objects.length} objects.{fonts.length > 0 && ` Fonts: ${fonts.join(", ")}.`}</p>
-    </div>
-  );
+  return on.length ? <Chosen {...props} on={on} /> : null;
 }
 
 function Chosen(props: Props & { on: Obj[] }) {
   const { engine, page, sel, on, depth, apply, select } = props;
   const S = useMemo(() => viewMatrix(page), [page]);
   const box = mapBox(boundsOf(on), S);
-  const trim = mapBox(page.trim, S);
-  const mm = (pt: number) => pt / PT_PER_MM;
+  const zero = zeroOf(page);
   const [w, h] = [box[2] - box[0], box[3] - box[1]];
+  const [px, py] = props.pin;
+  const fixed = { x: box[0] + px * w, y: box[1] + py * h };
   /** `t` as seen on screen. */
   const go = (t: Mat) => apply({ page: transformIn(page, sel, mul(mul(S, t), inverse(S))) });
   const resize = (nw: number | undefined, nh: number | undefined) => {
     let [sx, sy] = [nw !== undefined && w > 1e-6 ? nw / w : 1, nh !== undefined && h > 1e-6 ? nh / h : 1];
     if (props.keepShape) sx = sy = nw !== undefined ? sx : sy;
-    if (sx > 0 && sy > 0) go(scaleAbout(sx, sy, { x: box[0], y: box[1] }));
+    if (sx > 0 && sy > 0) go(scaleAbout(sx, sy, fixed));
   };
   const [turn, setTurn] = useState(0);
   const map = (f: (o: Obj) => Obj, field?: string) => apply({ page: mapIn(page, sel, f) }, field);
@@ -107,7 +99,6 @@ function Chosen(props: Props & { on: Obj[] }) {
       apply({ page: { ...page, objects }, ids: [made.id] });
     } catch { props.onProblem("These shapes could not be combined."); }
   };
-  const alignTo = (how: Align) => apply({ page: align(page, sel, how, depth) });
 
   return (
     <div className="fields props">
@@ -126,20 +117,23 @@ function Chosen(props: Props & { on: Obj[] }) {
           </div>
         )}
       </>}
-      <div className="grid geo">
-        <NumField label="X" name="X" unit="mm" value={mm(box[0] - trim[0])} onSet={(v) => go(move((v * PT_PER_MM + trim[0]) - box[0], 0))} />
-        <NumField label="Y" name="Y" unit="mm" value={mm(box[1] - trim[1])} onSet={(v) => go(move(0, v * PT_PER_MM + trim[1] - box[1]))} />
-        <span />
-        <NumField label="Width" name="Width" unit="mm" value={mm(w)} min={0.01} disabled={w < 1e-6} onSet={(v) => resize(v * PT_PER_MM, undefined)} />
-        <NumField label="Height" name="Height" unit="mm" value={mm(h)} min={0.01} disabled={h < 1e-6} onSet={(v) => resize(undefined, v * PT_PER_MM)} />
+      <div className="geo">
+        <PinPicker pin={props.pin} onPin={props.onPin} />
+        <div className="grid">
+          <LengthField label="X" name="X" value={fixed.x - zero.x} min={-Infinity} onSet={(v) => go(move(v + zero.x - fixed.x, 0))} />
+          <LengthField label="Y" name="Y" value={fixed.y - zero.y} min={-Infinity} onSet={(v) => go(move(0, v + zero.y - fixed.y))} />
+          <LengthField label="Width" name="Width" value={w} min={0.01} disabled={w < 1e-6} onSet={(v) => resize(v, undefined)} />
+          <LengthField label="Height" name="Height" value={h} min={0.01} disabled={h < 1e-6} onSet={(v) => resize(undefined, v)} />
+        </div>
+      </div>
+      <div className="geo-more">
+        <NumField key={on.map((o) => o.id).join().slice(0, 200)} label="Turn by" name="Turn by" unit="°" min={-360} max={360} value={turn} onSet={(v) => { setTurn(0); go(rotateAbout(v, fixed)); }} />
         <IconButton icon="link" name="Keep proportions" pressed={props.keepShape} onClick={() => props.onKeepShape(!props.keepShape)} />
-        <NumField key={on.map((o) => o.id).join().slice(0, 200)} label="Turn by" name="Turn by" unit="°" value={turn} onSet={(v) => { setTurn(0); go(rotateAbout(v, boxCentre(box))); }} />
-        <span className="pair"><IconButton icon="flipx" name="Mirror left to right" onClick={() => go(scaleAbout(-1, 1, boxCentre(box)))} /><IconButton icon="flipy" name="Mirror top to bottom" onClick={() => go(scaleAbout(1, -1, boxCentre(box)))} /></span>
+        <IconButton icon="flipx" name="Mirror left to right" onClick={() => go(scaleAbout(-1, 1, boxCentre(box)))} />
+        <IconButton icon="flipy" name="Mirror top to bottom" onClick={() => go(scaleAbout(1, -1, boxCentre(box)))} />
       </div>
-      <div className="tools-row" role="group" aria-label={units > 1 ? "Line up with each other" : "Line up with the label"}>
-        {([["left", "Align left"], ["centre", "Centre across"], ["right", "Align right"], ["top", "Align top"], ["middle", "Centre down"], ["bottom", "Align bottom"]] as const).map(([k, n]) => <IconButton key={k} icon={k} name={units > 1 ? n : `${n} on the label`} onClick={() => alignTo(k)} />)}
-        {units > 2 && <><IconButton icon="across" name="Space evenly across" onClick={() => alignTo("across")} /><IconButton icon="down" name="Space evenly down" onClick={() => alignTo("down")} /></>}
-      </div>
+      {single?.kind === "path" && single.segs.length < 5000 && <OutlineFacts o={single} />}
+      <Arrange page={page} sel={sel} last={props.last} depth={depth} box={box} keepShape={props.keepShape} state={props.arrange} onState={props.onArrange} onPage={(p) => apply({ page: p })} ink={props.ink} onProblem={props.onProblem} />
       <div className="tools-row" role="group" aria-label="Order">
         {([["front", "Bring to front"], ["forward", "Bring forward"], ["backward", "Send backward"], ["back", "Send to back"]] as const).map(([k, n]) => <IconButton key={k} icon={k} name={n} onClick={() => apply({ page: reorder(page, sel, k) })} />)}
         <IconButton icon={locked ? "lock" : "unlock"} name={locked ? "Unlock" : "Lock"} pressed={locked} onClick={() => { map((o) => ({ ...o, locked: !locked })); if (!locked) select([]); }} />
@@ -167,6 +161,23 @@ function Chosen(props: Props & { on: Obj[] }) {
       </div>
     </div>
   );
+}
+
+const PINS = [["top left", 0, 0], ["top middle", 0.5, 0], ["top right", 1, 0], ["left", 0, 0.5], ["middle", 0.5, 0.5], ["right", 1, 0.5], ["bottom left", 0, 1], ["bottom middle", 0.5, 1], ["bottom right", 1, 1]] as const;
+function PinPicker({ pin, onPin }: { pin: Pin; onPin: (p: Pin) => void }) {
+  return (
+    <div className="pin" role="radiogroup" aria-label="Measure from" title="The point that X and Y give, and that stays put when the size changes">
+      {PINS.map(([n, x, y]) => <button key={n} type="button" role="radio" aria-label={`Measure from the ${n}`} aria-checked={pin[0] === x && pin[1] === y} onClick={() => onPin([x, y])}><span /></button>)}
+    </div>
+  );
+}
+
+function OutlineFacts({ o }: { o: PathObj }) {
+  const unit = useUnit();
+  const f = useMemo(() => outlineOf(o), [o]);
+  // Points and picas squared mean nothing to anyone.
+  const u = unit === "in" ? "in" : "cm";
+  return <p className="hint">Outline {say(f.length, unit)}{f.area !== undefined && `, area ${Math.round((f.area / UNITS[u].pt ** 2) * 100) / 100} ${u}²`}.</p>;
 }
 
 function ImageRow({ o, engine, onReplace }: { o: Obj; engine: Engine; onReplace: () => void }) {
@@ -253,7 +264,7 @@ function TextFields({ engine, page, sel, texts, typing, apply, onAddFont }: Prop
         <NumField label="Letter spacing" name="Letter spacing" unit="‰" step={5} min={-200} max={2000} digits={0} value={(run.tc / run.size) * 1000} onSet={(v) => put((l) => setTracking(l, v))} />
         {block && block.lines.length > 1 && <>
           <NumField label="Line spacing" name="Line spacing" unit="pt" step={0.5} min={0.5} value={block.lead * unit} onSet={(v) => put((l) => l, { lead: v / unit })} />
-          <NumField label="Width of the text" name="Width of the text" unit="mm" min={1} value={block.w === null ? undefined : (block.w * Math.hypot(texts[0]!.m[0], texts[0]!.m[1])) / PT_PER_MM} onSet={(v) => put((l) => l, { width: (v * PT_PER_MM) / Math.hypot(texts[0]!.m[0], texts[0]!.m[1]) })} />
+          <LengthField label="Width of the text" name="Width of the text" min={3} value={block.w === null ? undefined : block.w * Math.hypot(texts[0]!.m[0], texts[0]!.m[1])} onSet={(v) => put((l) => l, { width: v / Math.hypot(texts[0]!.m[0], texts[0]!.m[1]) })} />
         </>}
       </div>
       <div className="tools-row" role="radiogroup" aria-label="Alignment">

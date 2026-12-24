@@ -68,15 +68,25 @@ The editor (`src/draw/`) takes a PDF apart into objects and writes them back, so
 | `model.ts`, `edits.ts` | The objects and everything that is done to them: moving, grouping, aligning, points, masks, print checks |
 | `text.ts`, `fonts.ts` | Editing words in the fonts of the file, and breaking lines again |
 | `paper.ts` | Combining shapes and reading SVG, with paper.js |
+| `units.ts`, `measure.ts`, `layout.ts` | Units and sums in fields; tape and protractor; margins, guides, snapping, lining up |
 | `DrawCanvas.tsx`, `src/screens/Draw.tsx` | Tools, touch, snapping, history, saving |
 
 What it does: select, move, scale, turn and mirror; edit points; pen, shapes, lines and text; fills, strokes, opacity, blending and overprint; CMYK and spot colours; unite, subtract, intersect and exclude; masks, groups, order, lock and hide; align, distribute and snap; place JPEG, PNG, SVG and PDF; add fonts; pages and page size; print checks.
+
+Measuring and placing:
+
+- **Units**: mm, cm, inches, points or picas. Any length field also takes other units and sums: `1/2 in`, `30 mm + 2`, `120/3`, `50%`.
+- **Rulers** (Shift R): drag a guide out of one, drag it back to delete it. Drag the corner to move the zero point, tap it for the settings.
+- **Margins, columns and rows**, a grid (`'`), and guides (`;`) with exact positions. Things snap to them; Alt lets go. **Checks** lists what reaches into the margins.
+- **Measure** (D) and **Protractor** (G): the ends stick to corners, edges and guides. Type a length or angle to change what is chosen, scale the whole page to a known length, or draw the measurement into the artwork.
+- **Lining up**: with the label, the margins, each other or the one chosen last; as one or one by one; by the box or by what is visible; exact spaces; distances to each edge. Hold Alt and point at something to see the space to it.
 
 Worth knowing:
 
 - **Food checks do not run on drawings.** Export says so and asks for the name of the person who read the label.
 - **Fonts in a PDF often hold only the letters that were used.** Others are set in Manrope and marked. Add the font file to match.
 - **A paragraph that grows does not push what is below it.**
+- **Guides, margins, the grid and the zero point stay in the app.** They are not in the exported PDF. Measurements drawn into the artwork are, until they are hidden.
 - **Colours on screen are approximate**, and overprint is not shown.
 - Illustrator's private copy of the artwork is left out of the export. Otherwise Illustrator could open that old copy instead of the edited page.
 - Not there: effects, gradient editing, brushes, text on a path, turning text into outlines, copying between files, converting RGB pictures. Existing gradients are kept and can be moved.

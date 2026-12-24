@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { readLength, UNITS, useUnit } from "./units";
 
 /** Plain numbers with a comma or a point; "12+3" and "80/2" work too. */
 export function readNumber(s: string): number | undefined {
@@ -11,14 +12,14 @@ export function readNumber(s: string): number | undefined {
 }
 const show = (v: number | undefined, digits: number) => (v === undefined ? "" : String(Math.round(v * 10 ** digits) / 10 ** digits));
 
-export function NumField({ label, name, value, unit, digits = 2, step = 1, min = -Infinity, max = Infinity, disabled, onSet }: {
-  label: ReactNode; name: string; value: number | undefined; unit?: string; digits?: number; step?: number; min?: number; max?: number; disabled?: boolean; onSet: (v: number) => void;
+export function NumField({ label, name, value, unit, digits = 2, step = 1, min = -Infinity, max = Infinity, disabled, parse = readNumber, onSet }: {
+  label: ReactNode; name: string; value: number | undefined; unit?: string; digits?: number; step?: number; min?: number; max?: number; disabled?: boolean | undefined; parse?: (s: string) => number | undefined; onSet: (v: number) => void;
 }) {
   const [draft, setDraft] = useState<string>();
   const shown = show(value, digits);
   useEffect(() => setDraft(undefined), [shown]);
   const commit = () => {
-    const n = draft === undefined ? undefined : readNumber(draft);
+    const n = draft === undefined ? undefined : parse(draft);
     setDraft(undefined);
     if (n !== undefined && show(n, digits) !== shown) onSet(Math.min(max, Math.max(min, n)));
   };
@@ -26,7 +27,7 @@ export function NumField({ label, name, value, unit, digits = 2, step = 1, min =
     <label className="num">
       <span className="cell-name">{label}</span>
       <span className="num-box">
-        <input inputMode="decimal" aria-label={name} value={draft ?? shown} placeholder={value === undefined ? "mixed" : undefined} disabled={disabled}
+        <input inputMode={min < 0 ? "text" : "decimal"} autoComplete="off" aria-label={name} value={draft ?? shown} placeholder={value === undefined ? "mixed" : undefined} disabled={disabled}
           onChange={(e) => setDraft(e.target.value)} onFocus={(e) => e.target.select()} onBlur={commit}
           onKeyDown={(e) => {
             if (e.key === "Enter") commit();
@@ -37,6 +38,16 @@ export function NumField({ label, name, value, unit, digits = 2, step = 1, min =
       </span>
     </label>
   );
+}
+
+/** A length, kept in points and shown in the unit chosen for the drawing. */
+export function LengthField({ value, min = 0, max = Infinity, onSet, ...rest }: {
+  label: ReactNode; name: string; value: number | undefined; min?: number; max?: number; disabled?: boolean | undefined; onSet: (pt: number) => void;
+}) {
+  const unit = useUnit();
+  const u = UNITS[unit];
+  return <NumField {...rest} unit={unit} digits={u.digits} step={u.step} value={value === undefined ? undefined : value / u.pt} min={min / u.pt} max={max / u.pt}
+    parse={(s) => { const pt = readLength(s, unit, value); return pt === undefined ? undefined : pt / u.pt; }} onSet={(v) => onSet(v * u.pt)} />;
 }
 
 export function Slider({ label, value, onSet, tone }: { label: string; value: number; onSet: (v: number) => void; tone?: string }) {
@@ -81,6 +92,12 @@ const P: Record<string, ReactNode> = {
   lock: <><rect x="5" y="11" width="14" height="9" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
   unlock: <><rect x="5" y="11" width="14" height="9" /><path d="M8 11V8a4 4 0 0 1 7.5-2" /></>,
   link: <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />,
+  measure: <><path d="M3 15 15 3l6 6L9 21z" /><path d="m7 11 2 2M10 8l3 3M13 5l2 2" /></>,
+  protractor: <><path d="M3 18a9 9 0 0 1 18 0z" /><path d="M12 18 17 11M12 9v2M6 12l1.4 1.2" /></>,
+  both: <><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /><rect x="7.5" y="7.5" width="9" height="9" /></>,
+  gapx: <><path d="M4 5h4v14H4zM16 5h4v14h-4z" /><path d="M8 12h8M10 10l-2 2 2 2M14 10l2 2-2 2" /></>,
+  gapy: <><path d="M5 4h14v4H5zM5 16h14v4H5z" /><path d="M12 8v8M10 10l2-2 2 2M10 14l2 2 2-2" /></>,
+  bin: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" />,
   flipx: <path d="M12 3v18M9 7v10H3zM15 7v10h6z" />,
   flipy: <path d="M3 12h18M7 9h10V3zM7 15h10v6z" />,
 };

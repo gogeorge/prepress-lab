@@ -1,6 +1,7 @@
 import type { Engine } from "./engine";
 import { likeOf, rgbToCmyk } from "./colour";
-import { bounds, contains, fillOf, grow, mapIn, mapSegs, newId, strokeOf, textOf, textSize, uniformScale, strokeWidth, PT_PER_MM, type Box, type Obj, type PageModel, type Paint, type PathObj } from "./model";
+import { marginBox } from "./layout";
+import { bounds, contains, fillOf, grow, inverse, mapBox, mapIn, mapSegs, newId, strokeOf, textOf, textSize, uniformScale, strokeWidth, overlaps, viewMatrix, PT_PER_MM, type Obj, type PageModel, type Paint, type PathObj } from "./model";
 import { prettyFont } from "./text";
 
 /** Any colour as CMYK: exact for black and CMYK, arithmetic for RGB. */
@@ -51,10 +52,9 @@ export const rgbOut = (page: PageModel, engine: Engine): PageModel => ({ ...page
 
 export function resizePage(page: PageModel, wPt: number, hPt: number, bleedPt: number): PageModel {
   // The top left corner stays, as seen on screen.
-  const turned = page.rotate % 180 !== 0;
-  const [w, h] = turned ? [hPt, wPt] : [wPt, hPt];
-  const [x, y] = [page.trim[0], page.trim[3]];
-  const trim: Box = [x, y - h, x + w, y];
+  const S = viewMatrix(page);
+  const [x, y] = mapBox(page.trim, S);
+  const trim = mapBox([x, y, x + wPt, y + hPt], inverse(S));
   const bleed = grow(trim, bleedPt);
   const tight = contains(page.bleed, page.media, 0.5);
   return { ...page, trim, bleed, media: tight ? bleed : [Math.min(page.media[0], bleed[0]), Math.min(page.media[1], bleed[1]), Math.max(page.media[2], bleed[2]), Math.max(page.media[3], bleed[3])] };
@@ -124,6 +124,16 @@ export function checkPage(page: PageModel, engine: Engine): Check[] {
   else add("bleed", "warn", "Stops at the cut", reach, `${n(reach, "Something ends", "# objects end")} right at the finished edge. Let it run ${mm(t[0] - b[0])} further, or a white line can show after cutting.`);
   const close = seen.filter((o) => { if (o.kind !== "text") return false; const x = bounds(o); return x[2] > t[0] && x[0] < t[2] && x[3] > t[1] && x[1] < t[3] && !contains(grow(t, -edge), x, 0.6); });
   add("edge", "warn", "Close to the edge", close, `${n(close, "A text is", "# texts are")} less than 2 mm from the finished edge and could be cut.`);
+
+  const m = marginBox(page);
+  if (m) {
+    const [l, box] = [page.layout!.margins, mapBox(m, inverse(viewMatrix(page)))];
+    // A background that runs to the cut is meant to be outside.
+    const over = seen.filter((o) => { const x = bounds(o); return overlaps(t, x) && !contains(box, x, 0.3) && !([0, 1] as const).some((i) => x[i] < t[i] + 0.3 || x[i + 2]! > t[i + 2]! - 0.3); });
+    if (l.some((v) => v > 0)) add("margins", "warn", "Outside the margins", over, `${n(over, "One object reaches", "# objects reach")} into the margins you set.`);
+  }
+  const notes = seen.filter((o) => o.note);
+  add("notes", "warn", "Measurements will print", notes, "Measurements drawn into the artwork are printed like the rest. Hide them before exporting for the printer.", { label: "Hide them", run: (p) => mapIn(p, new Set(notes.map((o) => o.id)), (o) => ({ ...o, hidden: true })) });
 
   const hidden = page.objects.filter((o) => o.hidden);
   add("hidden", "info", "Hidden objects", hidden, `${n(hidden, "One object is", "# objects are")} hidden and left out of the exported file.`);
