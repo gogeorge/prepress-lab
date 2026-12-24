@@ -1,8 +1,11 @@
 import type { Allergen, Locale, Nutrient } from "./types";
 
 /**
- * Fixed wording printed on labels. Nutrition rows follow EU 1169/2011, Annex
- * XV; date and warning phrases follow Annexes X and III.
+ * Fixed wording printed on labels. The nutrition rows (Annex XV), the
+ * best-before phrase (Annex X) and the sweetener, aspartame and polyol
+ * statements (Annex III) are quoted from Regulation (EU) No 1169/2011 as
+ * published in each language in 2011. The other phrases (storage, lot, origin,
+ * "may contain") have no prescribed wording; they are the studio's own.
  */
 export interface LabelStrings {
   language: string;
@@ -20,6 +23,9 @@ export interface LabelStrings {
   nutrients: Record<Exclude<Nutrient, "energyKcal">, string>;
   pieces: string;
   withSweeteners: string;
+  withSugarsAndSweeteners: string;
+  /** When aspartame is listed only by its E-number; `phenylalanine` is for when it is named. */
+  aspartameByNumber: string;
   phenylalanine: string;
   laxative: string;
   allergens: Record<Allergen, string>;
@@ -45,6 +51,8 @@ export const STRINGS: Record<Locale, LabelStrings> = {
     },
     pieces: "pcs",
     withSweeteners: "with sweetener(s)",
+    withSugarsAndSweeteners: "with sugar(s) and sweetener(s)",
+    aspartameByNumber: "Contains aspartame (a source of phenylalanine).",
     phenylalanine: "Contains a source of phenylalanine.",
     laxative: "Excessive consumption may produce laxative effects.",
     allergens: {
@@ -59,7 +67,7 @@ export const STRINGS: Record<Locale, LabelStrings> = {
     and: "și",
     storage: "Condiții de păstrare",
     operator: "Operator din sectorul alimentar",
-    bestBefore: "A se consuma, de preferință, înainte de: vezi data de pe ambalaj",
+    bestBefore: "A se consuma de preferință înainte de: vezi data de pe ambalaj",
     lot: "Lot: vezi ambalajul",
     origin: (c) => `Țara de origine: ${c}`,
     originEu: "Produs în UE",
@@ -70,9 +78,11 @@ export const STRINGS: Record<Locale, LabelStrings> = {
       polyols: "din care polioli", fibre: "Fibre", protein: "Proteine", salt: "Sare",
     },
     pieces: "buc.",
-    withSweeteners: "cu îndulcitor (îndulcitori)",
+    withSweeteners: "cu îndulcitor(i)",
+    withSugarsAndSweeteners: "cu zahăr (zaharuri) și îndulcitor(i)",
+    aspartameByNumber: "Conține aspartam (o sursă de fenilalanină).",
     phenylalanine: "Conține o sursă de fenilalanină.",
-    laxative: "Consumul excesiv poate avea efecte laxative.",
+    laxative: "Consumul excesiv poate cauza efecte laxative.",
     allergens: {
       gluten: "gluten", crustaceans: "crustacee", eggs: "ouă", fish: "pește", peanuts: "arahide", soy: "soia", milk: "lapte",
       nuts: "fructe cu coajă lemnoasă", celery: "țelină", mustard: "muștar", sesame: "semințe de susan", sulphites: "sulfiți", lupin: "lupin", molluscs: "moluște",
@@ -97,6 +107,8 @@ export const STRINGS: Record<Locale, LabelStrings> = {
     },
     pieces: "бр.",
     withSweeteners: "с подсладител(и)",
+    withSugarsAndSweeteners: "със захар(и) и подсладител(и)",
+    aspartameByNumber: "Съдържа аспартам (източник на фенилаланин).",
     phenylalanine: "Съдържа източник на фенилаланин.",
     laxative: "Прекомерната консумация може да предизвика слабителен ефект.",
     allergens: {
@@ -122,9 +134,11 @@ export const STRINGS: Record<Locale, LabelStrings> = {
       polyols: "εκ των οποίων πολυόλες", fibre: "Εδώδιμες ίνες", protein: "Πρωτεΐνες", salt: "Αλάτι",
     },
     pieces: "τεμ.",
-    withSweeteners: "με γλυκαντικό(-ά)",
+    withSweeteners: "με γλυκαντικά",
+    withSugarsAndSweeteners: "με σάκχαρα και γλυκαντικά",
+    aspartameByNumber: "Περιέχει ασπαρτάμη (πηγή φαινυλαλανίνης).",
     phenylalanine: "Περιέχει πηγή φαινυλαλανίνης.",
-    laxative: "Η υπερβολική κατανάλωση μπορεί να προκαλέσει υπακτικά αποτελέσματα.",
+    laxative: "Η υπερβολική κατανάλωση μπορεί να έχει υπακτική δράση.",
     allergens: {
       gluten: "γλουτένη", crustaceans: "καρκινοειδή", eggs: "αυγά", fish: "ψάρια", peanuts: "αραχίδες", soy: "σόγια", milk: "γάλα",
       nuts: "ξηρούς καρπούς", celery: "σέλινο", mustard: "σινάπι", sesame: "σησάμι", sulphites: "θειώδη", lupin: "λούπινο", molluscs: "μαλάκια",

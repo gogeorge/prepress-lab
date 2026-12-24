@@ -1,0 +1,24 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PDFDocument } from "pdf-lib";
+
+const mm = (pt: number) => Math.round((pt / 72) * 25.4 * 100) / 100;
+
+export async function readPdf(data: Buffer) {
+  const doc = await PDFDocument.load(data);
+  const page = doc.getPage(0);
+  const file = join(mkdtempSync(join(tmpdir(), "studio-")), "label.pdf");
+  writeFileSync(file, data);
+  const text = execFileSync("pdftotext", ["-layout", file, "-"], { encoding: "utf8" });
+  return {
+    pages: doc.getPageCount(),
+    trim: [mm(page.getTrimBox().width), mm(page.getTrimBox().height)],
+    bleed: [mm(page.getBleedBox().width), mm(page.getBleedBox().height)],
+    media: [mm(page.getWidth()), mm(page.getHeight())],
+    /** Lines with the space between columns evened out. */
+    lines: text.split("\n").map((l) => l.trim().replace(/\s+/g, " ")).filter(Boolean),
+    file,
+  };
+}

@@ -34,8 +34,8 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 
 /**
  * The studio's one fixed template: name and net quantity across the top, the
- * text on the left, nutrition and barcode on the right (or below, when the
- * label is tall). Everything scales from the trim size.
+ * text on the left, nutrition and barcode on the right (below, when the label
+ * is tall). Everything scales from the trim size.
  */
 export function classicPanels(trim: readonly [number, number], safe: number, net: NetQuantity | undefined): PanelDoc[] {
   const [w, h] = trim;
@@ -80,25 +80,34 @@ export function classicPanels(trim: readonly [number, number], safe: number, net
   if (w >= h * 1.15) {
     const rightW = r1(Math.max(EAN_W * 0.8 + 0.2, iw * 0.36));
     const rightX = r1(w - safe - rightW);
-    const code = barcode(rightW, bodyH * 0.45);
+    const leftW = r1(iw - rightW - gap * 1.4);
+    // On a low label the nutrition table needs the full height, so the header stops short of it.
+    const low = h < 90;
+    const rightY = low ? safe : top;
+    const rightH = r1(h - safe - rightY);
+    const code = barcode(rightW, low ? EAN_H * 0.8 : rightH * 0.4);
     const codeH = r1((code.type === "barcode" ? code.magnification : 1) * EAN_H + 0.2);
+    if (low) {
+      quantity.x = r1(safe + leftW - netW);
+      head.width = r1(leftW - netW - gap);
+    }
     return [
       head,
       quantity,
-      { name: "info", x: safe, y: top, width: r1(iw - rightW - gap * 1.4), height: bodyH, gap: 1.2, blocks: info },
-      { name: "table", x: rightX, y: top, width: rightW, height: r1(bodyH - codeH - 1.5), blocks: [nutrition] },
+      { name: "info", x: safe, y: top, width: leftW, height: bodyH, gap: 1.2, blocks: info },
+      { name: "table", x: rightX, y: rightY, width: rightW, height: r1(rightH - codeH - 1.5), blocks: [nutrition] },
       { name: "code", x: rightX, y: r1(h - safe - codeH), width: rightW, height: codeH, justify: "end", blocks: [code] },
     ];
   }
 
   const codeW = r1(EAN_W * (iw >= 74 ? 0.9 : 0.8) + 0.2);
-  const lowH = r1(Math.min(ih * 0.4, Math.max(27, 27 * scale)));
+  const lowH = r1(Math.min(ih * 0.42, Math.max(38, 34 * scale)));
   const lowY = r1(h - safe - lowH);
   return [
     head,
     quantity,
     { name: "info", x: safe, y: top, width: iw, height: r1(lowY - gap - top), gap: 1.2, blocks: info },
-    { name: "table", x: safe, y: lowY, width: r1(iw - codeW - gap), height: lowH, blocks: [nutrition] },
+    { name: "table", x: safe, y: lowY, width: r1(iw - codeW - gap), height: lowH, justify: "end", blocks: [nutrition] },
     { name: "code", x: r1(w - safe - codeW), y: lowY, width: codeW, height: lowH, justify: "end", blocks: [barcode(codeW, lowH)] },
   ];
 }

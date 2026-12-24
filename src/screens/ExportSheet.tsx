@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { getSettings, setSettings } from "../data/store";
 import { canShare, download, KINDS, labelFile, makePdf, share, type ExportKind, type MadeFile } from "../export/exportLabel";
 import type { ExportRecord, LabelDoc } from "../model/types";
+import { groupIssues } from "../ui/issues";
 import { Sheet } from "../ui/Sheet";
 
 export function ExportSheet({ doc, issues, artboard, onClose, onExported }: {
@@ -30,10 +31,11 @@ export function ExportSheet({ doc, issues, artboard, onClose, onExported }: {
     setProblem(undefined);
     try {
       const m = await makePdf(artboard, doc, kind);
-      const e = m.issues.filter((i) => i.level === "error").length;
+      const found = groupIssues(m.issues);
+      const e = found.filter((i) => i.level === "error").length;
       const by = reviewer.trim();
       setMade(m);
-      onExported({ at: new Date().toISOString(), by: forPrint ? by : "", kind, file: m.file.name, errors: e, warnings: m.issues.length - e });
+      onExported({ at: new Date().toISOString(), by: forPrint ? by : "", kind, file: m.file.name, errors: e, warnings: found.length - e });
       if (forPrint) await setSettings({ ...(await getSettings()), reviewer: by });
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));

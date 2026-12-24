@@ -39,7 +39,7 @@ button { font: inherit; color: inherit; touch-action: manipulation; -webkit-tap-
 .btn:disabled { opacity: 0.45; cursor: default; }
 .link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; position: relative; }
 /* Text-sized links still get a finger-sized target. */
-.link::after { content: ""; position: absolute; inset: -11px -6px; }
+.link::after { content: ""; position: absolute; inset: -12px -6px; }
 
 /* Under 16 px, Safari on iPhone zooms the page when a field gets focus. */
 input, textarea, select { font: inherit; font-size: 16px; color: inherit; width: 100%; min-height: var(--tap); padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
@@ -107,6 +107,8 @@ input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; min-hei
 .canvas-zoom { position: absolute; right: calc(10px + var(--right)); bottom: 10px; display: flex; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .canvas-zoom button { min-width: var(--tap); min-height: var(--tap); border: 0; background: none; font-weight: 600; }
 .canvas-zoom button + button { border-left: 1px solid var(--line); }
+/* Fingers pinch and double tap; they only need the way back. */
+@media (pointer: coarse) { .canvas-zoom button:not(.fit) { display: none; } .canvas-zoom .fit { border: 0; padding: 0 16px; } .canvas:not([data-moved]) .canvas-zoom { display: none; } }
 .tabs { grid-row: 4; display: flex; border-top: 1px solid var(--line); padding: 0 var(--right) 0 var(--left); }
 .tabs button { flex: 1; min-height: 50px; background: none; border: 0; border-bottom: 2px solid transparent; font-weight: 600; color: var(--muted); }
 .editor.open .tabs [aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }

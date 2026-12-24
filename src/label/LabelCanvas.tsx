@@ -3,6 +3,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from 
 interface View { x: number; y: number; k: number }
 const MAX_ZOOM = 8;
 const PX_PER_MM = 96 / 25.4;
+/**
+ * The label is laid out this many times larger and scaled back down. Some
+ * browsers round letter widths to whole pixels, which at label sizes narrows
+ * text by 2-3% and shows in the PDF as uneven spaces. Enlarged, the rounding
+ * is too small to matter, and every browser breaks lines in the same places.
+ */
+const LAYOUT_SCALE = 8;
 
 /**
  * The light table: the label fits the space, and pinch, wheel, drag or double
@@ -22,8 +29,10 @@ export function LabelCanvas({ widthMm, heightMm, onPick, children }: { widthMm: 
   const fitView = useCallback((): View => {
     const r = area.current!.getBoundingClientRect();
     const pad = Math.min(28, r.width * 0.05);
-    const k = Math.max(0.05, Math.min((r.width - 2 * pad) / w, (r.height - 2 * pad) / h, 3));
-    return { k, x: (r.width - w * k) / 2, y: (r.height - h * k) / 2 };
+    // Room for the zoom buttons, where they stay on screen.
+    const height = r.height - (matchMedia("(pointer: coarse)").matches ? 0 : 54);
+    const k = Math.max(0.05, Math.min((r.width - 2 * pad) / w, (height - 2 * pad) / h, 3));
+    return { k, x: (r.width - w * k) / 2, y: (height - h * k) / 2 };
   }, [w, h]);
 
   const apply = useCallback((v: View) => {
@@ -32,7 +41,8 @@ export function LabelCanvas({ widthMm, heightMm, onPick, children }: { widthMm: 
     const keep = 60;
     view.current = { k: v.k, x: Math.min(r.width - keep, Math.max(keep - w * v.k, v.x)), y: Math.min(r.height - keep, Math.max(keep - h * v.k, v.y)) };
     const { x, y, k } = view.current;
-    sheet.current!.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
+    area.current!.parentElement!.toggleAttribute("data-moved", !fitted.current);
+    sheet.current!.style.transform = `translate(${x}px, ${y}px) scale(${k / LAYOUT_SCALE})`;
   }, [w, h]);
 
   const fit = useCallback(() => { fitted.current = true; apply(fitView()); }, [apply, fitView]);
@@ -87,7 +97,11 @@ export function LabelCanvas({ widthMm, heightMm, onPick, children }: { widthMm: 
       if (before.spread > 0 && now.spread > 0) zoomAt(now.x, now.y, now.spread / before.spread);
     };
     const up = (e: PointerEvent) => {
-      if (!points.delete(e.pointerId) || e.type === "pointercancel" || moved || points.size) return;
+      points.delete(e.pointerId);
+    };
+    // Taps wait for the click: the browser moves focus just before it, which would undo ours.
+    const tap = (e: MouseEvent) => {
+      if (moved) return;
       const p = local(e);
       const t = e.timeStamp;
       if (t - lastTap.t < 320 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30) {
@@ -112,6 +126,7 @@ export function LabelCanvas({ widthMm, heightMm, onPick, children }: { widthMm: 
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
+    el.addEventListener("click", tap);
     el.addEventListener("wheel", wheel, { passive: false });
     el.addEventListener("gesturestart", stop, { passive: false });
     el.addEventListener("gesturechange", stop, { passive: false });
@@ -120,6 +135,7 @@ export function LabelCanvas({ widthMm, heightMm, onPick, children }: { widthMm: 
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
+      el.removeEventListener("click", tap);
       el.removeEventListener("wheel", wheel);
       el.removeEventListener("gesturestart", stop);
       el.removeEventListener("gesturechange", stop);
@@ -133,11 +149,11 @@ export function LabelCanvas({ widthMm, heightMm, onPick, children }: { widthMm: 
   return (
     <div className="canvas">
       <div className="canvas-area" ref={area} data-testid="canvas">
-        <div ref={sheet} className="canvas-sheet" style={{ width: w, height: h }}>{children}</div>
+        <div ref={sheet} className="canvas-sheet" ><div style={{ zoom: LAYOUT_SCALE }}>{children}</div></div>
       </div>
       <div className="canvas-zoom" role="group" aria-label="Zoom">
         <button type="button" onClick={button(1 / 1.4)} aria-label="Zoom out">−</button>
-        <button type="button" onClick={fit}>Fit</button>
+        <button type="button" className="fit" onClick={fit}>Fit</button>
         <button type="button" onClick={button(1.4)} aria-label="Zoom in">+</button>
       </div>
     </div>

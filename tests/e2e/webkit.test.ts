@@ -1,0 +1,105 @@
+/**
+ * The same label exported by Safari's engine and by Chromium. Uses WebKitGTK
+ * (apt install webkit2gtk-driver xvfb poppler-utils), which shares its layout
+ * and font code with Safari but is not an iPhone: that still needs a real one.
+ */
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { snapshotFrom } from "../../src/model/product";
+import { createLabel } from "../../src/model/template";
+import { LOCALES } from "../../src/model/types";
+import { rows } from "../fixtures";
+import { readPdf } from "./pdf";
+import { CAPTURE, launch, serve } from "./servers";
+
+const DRIVER = "/usr/bin/WebKitWebDriver";
+const label = (locale: (typeof LOCALES)[number], trim: [number, number]) =>
+  createLabel({ product: snapshotFrom(rows[0]!), trim, locale, company: "Exemplu SRL, Strada Exemplu 1, 010101 București, România", id: `${locale}-${trim[0]}` });
+const LABELS = [...LOCALES.map((l) => label(l, [120, 80])), label("ro", [70, 100])];
+
+const MAKE = (json: string) => `
+  const wait = async (f) => { for (let i = 0; i < 600; i++) { const v = f(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); } throw new Error("Timed out: " + f); };
+  const button = (t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === t && !b.disabled);
+  ${CAPTURE}
+  location.hash = "/";
+  const input = await wait(() => document.querySelector("[data-testid=label-file]"));
+  const dt = new DataTransfer();
+  dt.items.add(new File([${JSON.stringify(json)}], "a.label.json", { type: "application/json" }));
+  input.files = dt.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await wait(() => document.querySelector(".allclear, .issues"));
+  const errors = [...document.querySelectorAll(".issue.error")].map((e) => e.innerText);
+  (await wait(() => button("Export"))).click();
+  (await wait(() => document.querySelector("input[value=proof]"))).click();
+  (await wait(() => button("Make PDF"))).click();
+  (await wait(() => button("Save PDF"))).click();
+  const saved = await wait(() => window.__saved);
+  document.querySelector("dialog .btn.quiet").click();
+  return { errors, data: saved.data };
+`;
+type Result = { errors: string[]; data: string };
+
+describe.skipIf(!existsSync(DRIVER))("Safari's engine", () => {
+  let app: Awaited<ReturnType<typeof serve>>;
+  const children: ChildProcess[] = [];
+  let session = "";
+  const wd = async (method: string, path: string, body?: unknown) => {
+    const res = await fetch(`http://127.0.0.1:4195${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const { value } = (await res.json()) as { value: { error?: string; message?: string } & Record<string, unknown> };
+    if (!res.ok) throw new Error(`${value.error}: ${value.message}`);
+    return value;
+  };
+  const run = (script: string) =>
+    wd("POST", `/session/${session}/execute/async`, { script: `const done = arguments[arguments.length - 1]; (async () => {${script}})().then((v) => done({ v }), (e) => done({ e: String(e) }));`, args: [] })
+      .then((r) => { if (r.e) throw new Error(String(r.e)); return r.v; });
+
+  beforeAll(async () => {
+    app = await serve(4184);
+    children.push(spawn("Xvfb", [":97", "-screen", "0", "1280x900x24"], { stdio: "ignore" }));
+    children.push(spawn(DRIVER, ["--port=4195"], { stdio: "ignore", env: { ...process.env, DISPLAY: ":97", WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1", WEBKIT_DISABLE_COMPOSITING_MODE: "1", LIBGL_ALWAYS_SOFTWARE: "1", http_proxy: "", https_proxy: "", HTTP_PROXY: "", HTTPS_PROXY: "", no_proxy: "*" } }));
+    for (let i = 0; !session; i++) {
+      try {
+        session = (await wd("POST", "/session", { capabilities: { alwaysMatch: {} } })).sessionId as string;
+      } catch (e) {
+        if (i > 40) throw e;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+    await wd("POST", `/session/${session}/timeouts`, { script: 60_000, pageLoad: 30_000 });
+    await wd("POST", `/session/${session}/url`, { url: app.url });
+  });
+  afterAll(async () => {
+    if (session) await wd("DELETE", `/session/${session}`).catch(() => undefined);
+    for (const c of children) c.kill();
+    await app?.stop();
+  });
+
+  it("gives the same page size and the same line breaks as Chromium, in every language", async () => {
+    const browser = await launch();
+    try {
+      const page = await browser.newPage();
+      await page.goto(app.url);
+      for (const doc of LABELS) {
+        const script = MAKE(JSON.stringify(doc));
+        const [a, b] = (await Promise.all([page.evaluate(`(async () => {${script}})()`), run(script)])) as [Result, Result];
+        expect(b.errors, `${doc.id}: errors in WebKit`).toEqual(a.errors);
+        const [cr, wk] = await Promise.all([readPdf(Buffer.from(a.data, "base64")), readPdf(Buffer.from(b.data, "base64"))]);
+        if (process.env.KEEP) for (const [n, d] of [["chromium", a.data], ["webkit", b.data]] as const) writeFileSync(join(process.env.KEEP || tmpdir(), `${doc.id}-${n}.pdf`), Buffer.from(d, "base64"));
+        expect(wk.trim).toEqual(doc.size.trim);
+        expect(wk.media).toEqual(cr.media);
+        expect(wk.lines, doc.id).toEqual(cr.lines);
+      }
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it("keeps labels on the device, and works offline after the first visit", async () => {
+    expect(await run(`const reg = await navigator.serviceWorker.ready; let names = []; for (let i = 0; i < 100 && !names.length; i++) { names = await caches.keys(); await new Promise((r) => setTimeout(r, 50)); } const c = await caches.open(names[0]); const keys = (await c.keys()).map((k) => new URL(k.url).pathname); return { active: !!reg.active, has: ["/", "/fonts/Manrope-Bold.ttf"].every((k) => keys.includes(k)) };`)).toEqual({ active: true, has: true });
+    await wd("POST", `/session/${session}/refresh`, {});
+    expect(await run(`location.hash = "/"; for (let i = 0; i < 100 && document.querySelectorAll(".label-row").length < ${LABELS.length}; i++) await new Promise((r) => setTimeout(r, 50)); return document.querySelectorAll(".label-row").length;`)).toBe(LABELS.length);
+  });
+});

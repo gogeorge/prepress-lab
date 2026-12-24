@@ -7,6 +7,8 @@ import { emphasise, type Segment } from "../rules/allergens";
 import { contentRules } from "../rules/content";
 import { LABEL_FONT, X_HEIGHT } from "./fonts";
 
+/** Tight line spacing lets descenders hang below the last line; keep them inside the panel. */
+const DESCENDERS = "0.4mm";
 /** Any value under 80 cm² selects the smaller minimum; see the smallPack setting. */
 const SMALL_PACK_CM2 = 79;
 const MM_PER_PT = 25.4 / 72;
@@ -51,7 +53,7 @@ function FitPanel({ panel, children }: { panel: PanelDoc; children: ReactNode })
   });
   return (
     <Panel name={panel.name} x={panel.x} y={panel.y} width={panel.width} height={panel.height} face="label" style={{ justifyContent: panel.justify === "end" ? "flex-end" : "flex-start" }}>
-      <div ref={inner} style={{ display: "flex", flexDirection: "column", gap: `${panel.gap ?? 0}mm`, width: "100%", flex: "none" }}>
+      <div ref={inner} style={{ display: "flex", flexDirection: "column", gap: `calc(${panel.gap ?? 0}mm * max(0.4, var(--fit, 1)))`, width: "100%", flex: "none", ...(panel.name === "code" ? {} : { paddingBottom: DESCENDERS }) }}>
         {children}
       </div>
     </Panel>
@@ -104,7 +106,7 @@ export function LabelArtboard({ doc, selected, guides = true, onIssues, ref }: P
           );
         }
         const lead = b.field === "storage" ? `${s.storage}: ` : b.field === "operator" ? `${s.operator}: ` : "";
-        return text(b, b.id, <>{lead}{String(v)}</>, { ...(b.weight ? { weight: b.weight } : {}), ...(b.align ? { align: b.align } : {}), style: { whiteSpace: "pre-line" }, lineHeight: b.id === "name" ? 1.08 : 1.22 });
+        return text(b, b.id, <>{lead}{String(v)}</>, { ...(b.weight ? { weight: b.weight } : {}), ...(b.align ? { align: b.align } : {}), style: { whiteSpace: "pre-line", ...(b.id === "name" ? { paddingBottom: "0.08em" } : {}) }, lineHeight: b.id === "name" ? 1.08 : 1.22 });
       }
       case "ingredients": {
         const v = resolve(doc, "ingredients").value;
@@ -126,8 +128,8 @@ export function LabelArtboard({ doc, selected, guides = true, onIssues, ref }: P
         const g = (v: number) => `${formatNumber(v, l, 2)}\u00a0g`;
         const row = (id: string, label: string, value: string, o: { bold?: boolean; indent?: boolean } = {}) => (
           <div key={id} style={{ display: "flex", justifyContent: "space-between", gap: "1.5mm", padding: "0.18mm 0" }}>
-            {text(b, `nutrition.${id}`, label, { role: "nutrition", weight: o.bold ? 700 : 400, lineHeight: 1.12, style: { flex: "1 1 0", minWidth: 0, ...(o.indent ? { paddingLeft: "1.2mm" } : {}) } })}
-            {text(b, `nutrition.${id}.value`, value, { role: "nutrition", weight: o.bold ? 700 : 400, align: "right", lineHeight: 1.12, style: { whiteSpace: "nowrap", flex: "none" } })}
+            {text(b, `nutrition.${id}`, label, { role: "nutrition", weight: o.bold ? 700 : 400, lineHeight: 1.12, style: { flex: "1 1 0", minWidth: "min-content", ...(o.indent ? { paddingLeft: "1.2mm" } : {}) } })}
+            {text(b, `nutrition.${id}.value`, value, { role: "nutrition", weight: o.bold ? 700 : 400, align: "right", lineHeight: 1.12, style: { flex: "0 1 auto" } })}
           </div>
         );
         const rows = ROWS.filter((r) => n.values[r.id] !== undefined || (r.id === "energyKj" && n.values.energyKcal !== undefined));
@@ -137,7 +139,7 @@ export function LabelArtboard({ doc, selected, guides = true, onIssues, ref }: P
             {row("title", s.nutrition, s.per[n.basis], { bold: true })}
             <Line thickness={0.75} name="nutrition.rule" />
             {rows.map((r, i) => [
-              i > 0 && !r.indent ? <Line key={`${r.id}-line`} thickness={0.25} name={`nutrition.${r.id}.rule`} /> : null,
+              i > 0 && !r.indent ? <Line key={`${r.id}-line`} thickness={0.3} name={`nutrition.${r.id}.rule`} /> : null,
               row(r.id, s.nutrients[r.id], r.id === "energyKj" ? energy : g(n.values[r.id]!), r.indent ? { indent: true } : {}),
             ])}
           </div>

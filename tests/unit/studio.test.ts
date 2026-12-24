@@ -134,6 +134,29 @@ describe("content checks", () => {
   });
 });
 
+describe("wording from the regulation", () => {
+  // Quoted from Regulation (EU) No 1169/2011, Annexes III, X and XV, in each language.
+  const official: Record<Locale, string[]> = {
+    en: ["Best before", "with sweetener(s)", "with sugar(s) and sweetener(s)", "contains aspartame (a source of phenylalanine)", "contains a source of phenylalanine", "excessive consumption may produce laxative effects", "of which saturates"],
+    ro: ["A se consuma de preferință înainte de", "cu îndulcitor(i)", "cu zahăr (zaharuri) și îndulcitor(i)", "conține aspartam (o sursă de fenilalanină)", "conține o sursă de fenilalanină", "Consumul excesiv poate cauza efecte laxative", "din care acizi grași saturați", "Valoare energetică", "glucide", "din care zaharuri", "din care polioli"],
+    bg: ["Най-добър до", "с подсладител(и)", "със захар(и) и подсладител(и)", "съдържа аспартам (източник на фенилаланин)", "съдържа източник на фенилаланин", "прекомерната консумация може да предизвика слабителен ефект", "от които наситени мастни киселини", "енергийна стойност", "белтъци", "влакнини", "сол"],
+    el: ["Ανάλωση κατά προτίμηση πριν από", "με γλυκαντικά", "με σάκχαρα και γλυκαντικά", "περιέχει ασπαρτάμη (πηγή φαινυλαλανίνης)", "περιέχει πηγή φαινυλαλανίνης", "η υπερβολική κατανάλωση μπορεί να έχει υπακτική δράση", "εκ των οποίων κορεσμένα", "εδώδιμες ίνες", "αλάτι"],
+  };
+  it.each(LOCALES)("%s", (l) => {
+    const s = STRINGS[l];
+    const ours = [s.bestBefore, s.withSweeteners, s.withSugarsAndSweeteners, s.aspartameByNumber, s.phenylalanine, s.laxative, ...Object.values(s.nutrients)].join("\n").toLowerCase();
+    for (const phrase of official[l]) expect(ours).toContain(phrase.toLowerCase());
+  });
+  it("picks the statement that fits the ingredient list", () => {
+    const fix = (t: string, l: Locale = "en") => sweeteners(withText(t, l)).map((f) => JSON.parse(String(f.fix!.value)) as string);
+    expect(fix("sugar, sweetener: sucralose")).toEqual(["with sugar(s) and sweetener(s)"]);
+    expect(fix("water, sweetener: E951")).toEqual(["with sweetener(s)", "Contains aspartame (a source of phenylalanine)."]);
+    expect(fix("water, sweetener: aspartame")).toEqual(["with sweetener(s)", "Contains a source of phenylalanine."]);
+    expect(fix("apă, îndulcitor: zaharină", "ro")).toEqual(["cu îndulcitor(i)"]);
+    expect(fix("zahăr, îndulcitor: zaharină", "ro")).toEqual(["cu zahăr (zaharuri) și îndulcitor(i)"]);
+  });
+});
+
 describe("template", () => {
   it.each([...SIZES.map((s) => s.trim), [60, 90], [50, 50], [200, 60], [400, 400]] as Array<[number, number]>)("keeps every panel inside %s × %s, without overlaps", (w, h) => {
     const p = classicPanels([w, h], 4, { value: 350, unit: "g" });

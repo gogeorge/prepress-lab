@@ -12,6 +12,7 @@ import { relayout } from "../model/template";
 import type { ExportRecord, LabelDoc, ProductSnapshot } from "../model/types";
 import { applyFix } from "../rules/fixes";
 import { formatDay } from "../ui/dates";
+import { groupIssues } from "../ui/issues";
 import { ExportSheet } from "./ExportSheet";
 import { FieldsPanel, fieldOfBlock } from "./FieldsPanel";
 import { IssuesPanel } from "./IssuesPanel";
@@ -66,7 +67,8 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
     return () => { document.removeEventListener("visibilitychange", away); window.removeEventListener("pagehide", flush); flush(); };
   }, [flush]);
 
-  const onIssues = useCallback((found: Issue[]) => {
+  const onIssues = useCallback((all: Issue[]) => {
+    const found = groupIssues(all);
     setIssues(found);
     const errors = found.filter((i) => i.level === "error").length;
     const checked = { errors, warnings: found.length - errors };

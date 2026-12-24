@@ -134,6 +134,9 @@ export const additives: Check = (doc) => {
   return out;
 };
 
+/** Added sugars, in normalised text. Saccharin ("zaharină", "захарин") is not one, nor is maltitol syrup. */
+const ADDED_SUGAR = /sugar|honey|dextrose|glucose|fructose|zahar(?!in)|dextroza|glucoza|fructoza|(?<!\p{L})miere|захар(?!ин)|декстроза|глюкоза|фруктоза|(?<!\p{L})мед(?!\p{L})|ζαχαρη|γλυκοζη|φρουκτοζη|(?<!\p{L})μελι(?!\p{L})/u;
+
 export const sweeteners: Check = (doc) => {
   const raw = resolve(doc, "ingredients").value;
   if (!raw) return [];
@@ -143,22 +146,25 @@ export const sweeteners: Check = (doc) => {
   const sweetenerCodes = codes.filter((c) => E_NUMBERS[c]?.[0] === "sweetener");
   const out: Finding[] = [];
   if (sweetenerCodes.length || has(text, SWEETENER_NAMES)) {
+    const phrase = ADDED_SUGAR.test(text) ? s.withSugarsAndSweeteners : s.withSweeteners;
     const byName = normalise(`${resolve(doc, "name").value ?? ""} ${resolve(doc, "subtitle").value ?? ""}`);
     if (!has(byName, CLASS_WORDS.sweetener[doc.locale] ?? [])) {
       const sub = resolve(doc, "subtitle").value;
       out.push({
         level: "error",
         node: "name",
-        message: `The product contains a sweetener, so "${s.withSweeteners}" must accompany the name (EU 1169/2011, Annex III). If sugar is added too, the wording must mention both.`,
-        fix: fieldFix("subtitle", sub ? `${sub}, ${s.withSweeteners}` : s.withSweeteners, `Add "${s.withSweeteners}" under the name`),
+        message: `The product contains a sweetener, so "${phrase}" must accompany the name (EU 1169/2011, Annex III).`,
+        fix: fieldFix("subtitle", sub ? `${sub}, ${phrase}` : phrase, `Add "${phrase}" under the name`),
       });
     }
   }
   const warnings = resolve(doc, "warnings").value ?? "";
   const all = normalise(`${warnings} ${raw}`);
   const addWarning = (w: string) => fieldFix("warnings", warnings ? `${warnings} ${w}` : w, `Add "${w}"`);
-  if ((codes.includes("E951") || codes.includes("E962") || has(text, ASPARTAME)) && !has(all, ["phenylalanin", "fenilalanin", "фенилаланин", "φαινυλαλανιν"]))
-    out.push({ level: "error", node: "ingredients", message: `The product contains aspartame, so the label must say "${s.phenylalanine}" (EU 1169/2011, Annex III).`, fix: addWarning(s.phenylalanine) });
+  if ((codes.includes("E951") || codes.includes("E962") || has(text, ASPARTAME)) && !has(all, ["phenylalanin", "fenilalanin", "фенилаланин", "φαινυλαλανιν"])) {
+    const phrase = has(text, ASPARTAME) ? s.phenylalanine : s.aspartameByNumber;
+    out.push({ level: "error", node: "ingredients", message: `The product contains aspartame, so the label must say "${phrase}" (EU 1169/2011, Annex III).`, fix: addWarning(phrase) });
+  }
   if ((codes.some((c) => POLYOL_CODES.includes(c)) || has(text, POLYOL_NAMES)) && !has(all, ["laxativ", "слабителн", "υπακτικ"])) {
     const polyols = resolve(doc, "nutrition").value?.values.polyols;
     if (polyols === undefined || polyols > 10)
