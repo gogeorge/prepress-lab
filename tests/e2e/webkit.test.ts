@@ -4,7 +4,7 @@
  * and font code with Safari but is not an iPhone: that still needs a real one.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -110,5 +110,43 @@ describe.skipIf(!existsSync(DRIVER))("Safari's engine", () => {
     expect(await run(`const reg = await navigator.serviceWorker.ready; let names = []; for (let i = 0; i < 100 && !names.length; i++) { names = await caches.keys(); await new Promise((r) => setTimeout(r, 50)); } const c = await caches.open(names[0]); const keys = (await c.keys()).map((k) => new URL(k.url).pathname); return { active: !!reg.active, has: ["/", "/fonts/Manrope-Bold.ttf"].every((k) => keys.includes(k)) };`)).toEqual({ active: true, has: true });
     await wd("POST", `/session/${session}/refresh`, {});
     expect(await run(`location.hash = "/"; for (let i = 0; i < 100 && document.querySelectorAll(".label-row").length < ${LABELS.length}; i++) await new Promise((r) => setTimeout(r, 50)); return document.querySelectorAll(".label-row").length;`)).toBe(LABELS.length);
+  });
+
+  it("opens a PDF as a drawing, edits its text and exports it", async () => {
+    const pdf = readFileSync("tests/pdf/artwork.pdf").toString("base64");
+    const saved = (await run(`
+      const wait = async (f) => { for (let i = 0; i < 400; i++) { const v = f(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); } throw new Error("Timed out: " + f + document.querySelector("[role=alert]")?.textContent); };
+      const button = (t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === t && !b.disabled);
+      const type = (el, v) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, v); el.dispatchEvent(new Event("input", { bubbles: true })); };
+      ${CAPTURE}
+      delete window.__saved;
+      location.hash = "/";
+      const input = await wait(() => document.querySelector("[data-testid=pdf-file]"));
+      const dt = new DataTransfer();
+      dt.items.add(new File([Uint8Array.from(atob("${pdf}"), (c) => c.charCodeAt(0))], "a.pdf", { type: "application/pdf" }));
+      input.files = dt.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      const canvas = await wait(() => document.querySelector(".draw-layer canvas"));
+      const mark = document.querySelector(".mark-trim").getBoundingClientRect();
+      const box = canvas.getBoundingClientRect();
+      const k = canvas.width / box.width;
+      const dot = [...canvas.getContext("2d").getImageData(Math.round((mark.left - box.left + (60 / 400) * mark.width) * k), Math.round((mark.top - box.top + (260 / 300) * mark.height) * k), 1, 1).data];
+      (await wait(() => button("Objects"))).click();
+      (await wait(() => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Hello")))).click();
+      (await wait(() => button("Properties"))).click();
+      type(await wait(() => document.querySelector(".text-fields textarea")), "Hello from WebKit");
+      (await wait(() => button("Export"))).click();
+      type(await wait(() => document.querySelector("dialog input:not([type=checkbox]):not([type=radio])")), "Test Person");
+      document.querySelector("dialog input[type=checkbox]").click();
+      (await wait(() => button("Make PDF"))).click();
+      (await wait(() => button("Save PDF"))).click();
+      return { dot, data: (await wait(() => window.__saved)).data };
+    `)) as { dot: number[]; data: string };
+    // The spot colour rectangle is painted where the marks say it is.
+    expect(saved.dot[0]).toBeGreaterThan(200);
+    expect(saved.dot[1]).toBeLessThan(110);
+    const text = (await readPdf(Buffer.from(saved.data, "base64"))).lines.join(" ");
+    expect(text).toContain("Hello from WebKit");
+    expect(text).toContain("Cremă de alune țară лешници φουντούκια");
   });
 });

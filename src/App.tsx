@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Editor } from "./screens/Editor";
 import { Home } from "./screens/Home";
 import { NewLabel } from "./screens/NewLabel";
 
+/** The PDF editor is large, so it loads when a drawing is opened. */
+const Draw = lazy(() => import("./screens/Draw"));
 const read = () => location.hash.replace(/^#\/?/, "");
 
 export function App({ onUpdate }: { onUpdate: (ready: (apply: () => void) => void) => void }) {
@@ -17,12 +19,14 @@ export function App({ onUpdate }: { onUpdate: (ready: (apply: () => void) => voi
   const go = useCallback((to: string) => { location.hash = `/${to}`; }, []);
 
   const id = route.startsWith("label/") ? route.slice(6) : undefined;
+  const drawing = route.startsWith("draw/") ? route.slice(5) : undefined;
   return (
     <>
-      {update && !id && <div className="banner update" role="status"><span>A new version of the studio is ready.</span><button type="button" className="btn" onClick={update}>Reload</button></div>}
-      {id ? <Editor key={id} id={id} onBack={() => go("")} />
+      {update && !id && !drawing && <div className="banner update" role="status"><span>A new version of the studio is ready.</span><button type="button" className="btn" onClick={update}>Reload</button></div>}
+      {drawing ? <Suspense fallback={<p className="muted pad">Opening…</p>}><Draw key={drawing} id={drawing} onBack={() => go("")} /></Suspense>
+        : id ? <Editor key={id} id={id} onBack={() => go("")} onDraw={(n) => go(`draw/${n}`)} />
         : route === "new" ? <NewLabel onBack={() => go("")} onCreated={(n) => location.replace(`#/label/${n}`)} />
-        : <Home onOpen={(n) => go(`label/${n}`)} onNew={() => go("new")} />}
+        : <Home onOpen={(n) => go(`label/${n}`)} onDraw={(n) => go(`draw/${n}`)} onNew={() => go("new")} />}
     </>
   );
 }

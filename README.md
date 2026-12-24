@@ -2,7 +2,10 @@
 
 Make a print-ready food label from a product: pick it, choose a size, edit the text, fix what is marked, export the PDF. Runs in the browser and installs to the Home Screen on iPhone and iPad. Labels are drawn and checked with [`@crasi/prepress`](https://github.com/gogeorge/prepress).
 
-This is stage 1, "Fill and check". There is one fixed template. Moving blocks around, images, approval and shared labels come later.
+There are two ways to work:
+
+- **Labels**: one fixed template filled from product data, with food checks. Approval and shared labels come later.
+- **Drawings**: a vector editor for any PDF, in the manner of Adobe Illustrator. Open a PDF or start blank, or turn a label into a drawing from Export.
 
 > The checks catch common mistakes. They do not make a label legal: a qualified person must read every label before it is printed or sold. The export asks for that person's name.
 
@@ -16,11 +19,11 @@ npm run dev
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Unit tests: fields, food checks, wording, template |
-| `npm run test:e2e` | The whole flow in Chromium against a mock 4caster, and the same labels exported by Safari's engine |
+| `npm test` | Unit tests: fields, food checks, wording, template, PDF editing |
+| `npm run test:e2e` | Labels and drawings in Chromium against a mock 4caster, and again in Safari's engine |
 | `npm run build` | Type check and static build in `dist/` |
 
-The Safari part needs `apt install webkit2gtk-driver xvfb poppler-utils` and is skipped without the driver. All browser tests need `pdftotext` (poppler-utils).
+The Safari part needs `apt install webkit2gtk-driver xvfb poppler-utils` and is skipped without the driver. All browser tests need `pdftotext` (poppler-utils), and one needs `qpdf`.
 
 ## Put it online
 
@@ -54,6 +57,31 @@ If step 4 or 5 fails, exports have to move to a server. The app already allows t
 - **Text is laid out 16 times larger** and scaled down (`src/label/LabelCanvas.tsx`), because some browsers round letter widths at label sizes and the PDF would show uneven spaces.
 - **Labels stay on the device**, in IndexedDB. Settings has "Save all labels to a file"; "Save a copy of the label" in Export does one. "Add file" reads both, skips labels that are already there and never replaces one. A Home Screen app does not share labels with Safari.
 - **Offline** is handled by `src/sw.js`. A new version is offered on the Labels screen and never loads by itself.
+
+## Drawings
+
+The editor (`src/draw/`) takes a PDF apart into objects and writes them back, so what was not touched stays as it was: fonts, CMYK numbers, spot colours, images, layers, transparency. The picture on screen is painted by pdf.js from the same file that is exported.
+
+| Part | What is in it |
+| --- | --- |
+| `engine.ts`, `lexer.ts` | Reads page content into objects and writes it again, with fonts, spot colours and images |
+| `model.ts`, `edits.ts` | The objects and everything that is done to them: moving, grouping, aligning, points, masks, print checks |
+| `text.ts`, `fonts.ts` | Editing words in the fonts of the file, and breaking lines again |
+| `paper.ts` | Combining shapes and reading SVG, with paper.js |
+| `DrawCanvas.tsx`, `src/screens/Draw.tsx` | Tools, touch, snapping, history, saving |
+
+What it does: select, move, scale, turn and mirror; edit points; pen, shapes, lines and text; fills, strokes, opacity, blending and overprint; CMYK and spot colours; unite, subtract, intersect and exclude; masks, groups, order, lock and hide; align, distribute and snap; place JPEG, PNG, SVG and PDF; add fonts; pages and page size; print checks.
+
+Worth knowing:
+
+- **Food checks do not run on drawings.** Export says so and asks for the name of the person who read the label.
+- **Fonts in a PDF often hold only the letters that were used.** Others are set in Manrope and marked. Add the font file to match.
+- **A paragraph that grows does not push what is below it.**
+- **Colours on screen are approximate**, and overprint is not shown.
+- Illustrator's private copy of the artwork is left out of the export. Otherwise Illustrator could open that old copy instead of the edited page.
+- Not there: effects, gradient editing, brushes, text on a path, turning text into outlines, copying between files, converting RGB pictures. Existing gradients are kept and can be moved.
+- Drawings are not part of "Save all labels to a file". Export the PDF to keep a copy.
+- Words in Chinese, Japanese or Korean fonts that use a named character map cannot be edited.
 
 ### `@crasi/prepress`
 

@@ -1,0 +1,135 @@
+import type { Engine } from "./engine";
+import { likeOf, rgbToCmyk } from "./colour";
+import { bounds, contains, fillOf, grow, mapIn, mapSegs, newId, strokeOf, textOf, textSize, uniformScale, strokeWidth, PT_PER_MM, type Box, type Obj, type PageModel, type Paint, type PathObj } from "./model";
+import { prettyFont } from "./text";
+
+/** Any colour as CMYK: exact for black and CMYK, arithmetic for RGB. */
+export function toCmyk(p: Paint, engine: Engine): number[] | undefined {
+  const like = likeOf(p, engine.space);
+  if (like === "gray") return [0, 0, 0, Math.round((1 - p.v[0]!) * 1000) / 1000];
+  if (like === "cmyk") return [...p.v];
+  if (like === "rgb") return rgbToCmyk(p.v);
+  if (p.cs === "res") { const s = engine.space(p.res!); if (s.kind === "spot" && s.cmyk) return s.cmyk.map((x) => x * (p.v[0] ?? 1)); }
+  return undefined;
+}
+export const samePaint = (a: Paint | undefined, b: Paint | undefined) => a === b || (!!a && !!b && a.cs === b.cs && a.res === b.res && a.pattern === b.pattern && a.v.length === b.v.length && a.v.every((v, i) => Math.abs(v - b.v[i]!) < 0.002));
+
+/** The colours on a page, most used first. */
+export function swatches(page: PageModel): Paint[] {
+  const seen = new Map<string, { p: Paint; n: number }>();
+  const add = (p: Paint | undefined) => {
+    if (!p || p.cs === "pattern") return;
+    const k = `${p.cs} ${p.res ?? ""} ${p.v.map((v) => v.toFixed(3)).join()}`;
+    const had = seen.get(k);
+    if (had) had.n++; else seen.set(k, { p, n: 1 });
+  };
+  for (const o of page.objects) { add(fillOf(o)); add(strokeOf(o)); }
+  return [...seen.values()].sort((a, b) => b.n - a.n).slice(0, 24).map((x) => x.p);
+}
+
+/** The topmost shape becomes a mask for the others. */
+export function makeMask(page: PageModel, ids: ReadonlySet<string>, depth = 0): { page: PageModel; ids: Set<string> } | undefined {
+  const on = page.objects.filter((o) => ids.has(o.id));
+  const top = on.at(-1);
+  if (top?.kind !== "path" || on.length < 2) return undefined;
+  const clip = { id: newId(), segs: mapSegs(top.segs, top.m), eo: top.fill === "eo" };
+  const rest = new Set(on.slice(0, -1).map((o) => o.id));
+  const g = newId();
+  const objects = page.objects.filter((o) => o.id !== top.id).map((o) => (rest.has(o.id) ? { ...o, clips: [clip, ...o.clips], groups: [...o.groups.slice(0, depth), g, ...o.groups.slice(depth)] } : o));
+  return { page: { ...page, objects }, ids: rest };
+}
+/** Takes the masks off and puts their outlines back as shapes without colour. */
+export const removeMask = (page: PageModel, ids: ReadonlySet<string>) => mapIn(page, ids, (o) => (o.clips.length ? { ...o, clips: [] } : o));
+
+export const mapPaints = (o: Obj, f: (p: Paint) => Paint): Obj => {
+  if (o.kind === "path") return { ...o, look: { ...o.look, fill: o.fill ? f(o.look.fill) : o.look.fill, stroke: o.stroke ? f(o.look.stroke) : o.look.stroke } };
+  if (o.kind === "text") return { ...o, runs: o.runs.map((r) => ({ ...r, fill: f(r.fill), stroke: f(r.stroke) })) };
+  return o;
+};
+const isRgb = (p: Paint | undefined, e: Engine) => !!p && likeOf(p, e.space) === "rgb";
+export const rgbOut = (page: PageModel, engine: Engine): PageModel => ({ ...page, objects: page.objects.map((o) => mapPaints(o, (p) => (isRgb(p, engine) ? { cs: "cmyk", v: rgbToCmyk(p.v) } : p))) });
+
+export function resizePage(page: PageModel, wPt: number, hPt: number, bleedPt: number): PageModel {
+  // The top left corner stays, as seen on screen.
+  const turned = page.rotate % 180 !== 0;
+  const [w, h] = turned ? [hPt, wPt] : [wPt, hPt];
+  const [x, y] = [page.trim[0], page.trim[3]];
+  const trim: Box = [x, y - h, x + w, y];
+  const bleed = grow(trim, bleedPt);
+  const tight = contains(page.bleed, page.media, 0.5);
+  return { ...page, trim, bleed, media: tight ? bleed : [Math.min(page.media[0], bleed[0]), Math.min(page.media[1], bleed[1]), Math.max(page.media[2], bleed[2]), Math.max(page.media[3], bleed[3])] };
+}
+
+/** Points per inch of an image as placed. */
+export function resolution(o: Obj, engine: Engine): number | undefined {
+  if (o.kind !== "image") return undefined;
+  const s = engine.imageSize(o.xobj);
+  if (!s?.w || !s.h) return undefined;
+  return Math.round(Math.min(s.w / Math.hypot(o.m[0], o.m[1]), s.h / Math.hypot(o.m[2], o.m[3])) * 72);
+}
+
+const KINDS = { path: "Shape", text: "Text", image: "Image", form: "Transparent group", raw: "Artwork" };
+export function nameOf(o: Obj): string {
+  if (o.name) return o.name;
+  if (o.kind === "text") return textOf(o).trim().slice(0, 60) || "Empty text";
+  if (o.kind === "raw") return o.what;
+  if (o.kind === "path" && !o.fill) return o.segs.filter((s) => s.op !== "Z").length === 2 ? "Line" : "Outline";
+  return KINDS[o.kind];
+}
+
+export interface Check { id: string; level: "error" | "warn" | "info"; title: string; text: string; ids: string[]; fix?: { label: string; run: (p: PageModel) => PageModel } }
+
+const mm = (pt: number) => `${Math.round((pt / PT_PER_MM) * 10) / 10} mm`;
+/** What a printer would send a file back for. Nothing here reads the food text. */
+export function checkPage(page: PageModel, engine: Engine): Check[] {
+  const out: Check[] = [];
+  const seen = page.objects.filter((o) => !o.hidden);
+  const add = (id: string, level: Check["level"], title: string, on: Obj[], text: string, fix?: Check["fix"]) => { if (on.length) out.push({ id, level, title, text, ids: on.map((o) => o.id), ...(fix ? { fix } : {}) }); };
+  const n = (os: Obj[], one: string, many: string) => (os.length === 1 ? one : many.replace("#", String(os.length)));
+  const paints = (o: Obj): Paint[] => (o.kind === "text" ? o.runs.flatMap((r) => [...(o.tr === 0 || o.tr === 2 ? [r.fill] : []), ...(o.tr === 1 || o.tr === 2 ? [r.stroke] : [])]) : [fillOf(o), strokeOf(o)].filter((p): p is Paint => !!p));
+
+  const bare = seen.filter((o) => o.kind === "text" && o.runs.some((r) => !engine.font(r.font).embedded));
+  const names = [...new Set(bare.flatMap((o) => (o.kind === "text" ? o.runs.map((r) => engine.font(r.font)) : [])).filter((f) => !f.embedded).map((f) => prettyFont(f.name)))];
+  add("fonts", "error", "Font not in the file", bare, `${names.join(", ")} ${names.length === 1 ? "is" : "are"} used but not included, so the printer's computer picks another font. Choose a font that is in the file, or add the font file.`);
+
+  const hair = seen.filter((o) => strokeOf(o) && o.kind === "path" && strokeWidth(o) < 0.249);
+  add("hairline", "error", "Line too thin", hair, `${n(hair, "A line is", "# lines are")} thinner than 0.25 pt and may not print.`, { label: "Make them 0.25 pt", run: (p) => mapIn(p, new Set(hair.map((o) => o.id)), (o) => ({ ...o, look: { ...o.look, w: 0.25 / (uniformScale(o.m) ?? 1) } })) });
+
+  const lost = seen.filter((o) => engine.effects(o.look).overprint && paints(o).some((p) => { const c = toCmyk(p, engine); return !!c && likeOf(p, engine.space) !== undefined && c.every((v) => v < 0.001); }));
+  add("white", "error", "White that overprints", lost, "White set to overprint disappears in print.", { label: "Turn overprint off", run: (p) => mapIn(p, new Set(lost.map((o) => o.id)), (o) => ({ ...o, look: { ...o.look, overprint: false } })) });
+
+  const low = seen.filter((o) => { const r = resolution(o, engine); return r !== undefined && r < 250; });
+  const worst = Math.min(...low.map((o) => resolution(o, engine)!));
+  add("dpi", worst < 150 ? "error" : "warn", "Image too coarse", low, `${n(low, "An image has", "# images have")} only ${worst} dots per inch at this size. Print needs about 300. Make it smaller or use a larger picture.`);
+
+  const rgb = seen.filter((o) => paints(o).some((p) => isRgb(p, engine)));
+  add("rgb", "warn", "RGB colours", rgb, `${n(rgb, "One object uses", "# objects use")} screen colours. The printer converts them, and the result can look different.`, { label: "Convert them to CMYK", run: (p) => rgbOut(p, engine) });
+  const rgbImages = seen.filter((o) => o.kind === "image" && engine.imageSize(o.xobj)?.space === "DeviceRGB");
+  add("rgb-images", "warn", "RGB images", rgbImages, `${n(rgbImages, "An image is", "# images are")} in RGB. Most printers convert these; ask yours. The studio does not convert pictures.`);
+
+  const heavy = seen.filter((o) => paints(o).some((p) => likeOf(p, engine.space) === "cmyk" && p.v.reduce((a, b) => a + b, 0) > 3.001));
+  add("ink", "warn", "Too much ink", heavy, `${n(heavy, "One object uses", "# objects use")} more than 300% ink in total, which dries slowly and can smear.`);
+
+  const tiny = seen.filter((o) => o.kind === "text" && textSize(o) < 7 && paints(o).some((p) => { const c = likeOf(p, engine.space) === "cmyk" ? p.v : undefined; return !!c && c.filter((v) => v > 0.05).length > 2; }));
+  add("small", "warn", "Small text in several inks", tiny, "Text under 7 pt in three or more inks looks blurred when the plates are slightly off. Use black or one ink.");
+
+  const lent = seen.filter((o) => o.kind === "text" && o.runs.some((r) => engine.isStandIn(r.font)) && o.runs.some((r) => !engine.isStandIn(r.font)));
+  add("letters", "warn", "Letters from another font", lent, `The font in the file does not have every letter you typed, so ${n(lent, "one line has", "# lines have")} some letters in Manrope. Add the font file to set them in the original font.`);
+
+  const edge = 2 * PT_PER_MM;
+  const [t, b] = [page.trim, page.bleed];
+  const hasBleed = t[0] - b[0] > 0.5 && b[2] - t[2] > 0.5 && t[1] - b[1] > 0.5 && b[3] - t[3] > 0.5;
+  const reach = seen.filter((o) => { if (o.kind !== "path" && o.kind !== "image") return false; const x = bounds(o); const w = b; return ([0, 1] as const).some((i) => (x[i] <= t[i] + 0.3 && x[i] > w[i] + 0.3 && x[i] > t[i] - 0.5 * PT_PER_MM) || (x[i + 2]! >= t[i + 2]! - 0.3 && x[i + 2]! < w[i + 2]! - 0.3 && x[i + 2]! < t[i + 2]! + 0.5 * PT_PER_MM)) && !!(o.kind === "image" || fillOf(o)); });
+  if (!hasBleed) out.push({ id: "bleed", level: "warn", title: "No bleed", text: "The page has no room past the finished edge. Printers usually ask for 2 to 3 mm. Set it under Page.", ids: [] });
+  else add("bleed", "warn", "Stops at the cut", reach, `${n(reach, "Something ends", "# objects end")} right at the finished edge. Let it run ${mm(t[0] - b[0])} further, or a white line can show after cutting.`);
+  const close = seen.filter((o) => { if (o.kind !== "text") return false; const x = bounds(o); return x[2] > t[0] && x[0] < t[2] && x[3] > t[1] && x[1] < t[3] && !contains(grow(t, -edge), x, 0.6); });
+  add("edge", "warn", "Close to the edge", close, `${n(close, "A text is", "# texts are")} less than 2 mm from the finished edge and could be cut.`);
+
+  const hidden = page.objects.filter((o) => o.hidden);
+  add("hidden", "info", "Hidden objects", hidden, `${n(hidden, "One object is", "# objects are")} hidden and left out of the exported file.`);
+  const claim = engine.claims();
+  if (claim) out.push({ id: "claims", level: "info", title: "Print standard", text: `The original file says it follows ${claim}. After editing, ask the printer to check that again.`, ids: [] });
+  return out;
+}
+
+export const isShape = (o: Obj): o is PathObj => o.kind === "path";

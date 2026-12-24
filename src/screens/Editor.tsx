@@ -38,7 +38,7 @@ const Arrow = ({ flip = false }: { flip?: boolean }) => (
   </svg>
 );
 
-export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
+export function Editor({ id, onBack, onDraw }: { id: string; onBack: () => void; onDraw: (drawing: string) => void }) {
   useKeyboard();
   const fonts = useFonts();
   const [doc, setDoc] = useState<LabelDoc | null>();
@@ -194,7 +194,7 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
           : <FieldsPanel doc={doc} change={change} focus={focus} />}
       </section>
       {exporting && issues && artboard.current && (
-        <ExportSheet doc={doc} issues={issues} artboard={artboard.current} onClose={() => setExporting(false)} onExported={(r: ExportRecord) => { const d = latest.current; if (d) put({ ...d, exports: [r, ...d.exports].slice(0, 50) }); }} />
+        <ExportSheet onDraw={(n) => { flush(); onDraw(n); }} doc={doc} issues={issues} artboard={artboard.current} onClose={() => setExporting(false)} onExported={(r: ExportRecord) => { const d = latest.current; if (d) put({ ...d, exports: [r, ...d.exports].slice(0, 50) }); }} />
       )}
     </div>
   );

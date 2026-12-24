@@ -1,0 +1,92 @@
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+
+/** Plain numbers with a comma or a point; "12+3" and "80/2" work too. */
+export function readNumber(s: string): number | undefined {
+  const t = s.replace(/,/g, ".").replace(/[^\d.+\-*/]/g, "");
+  const m = /^(-?\d*\.?\d+)(?:([+\-*/])(\d*\.?\d+))?$/.exec(t);
+  if (!m) return undefined;
+  const [a, b] = [Number(m[1]), Number(m[3])];
+  const n = m[2] === "+" ? a + b : m[2] === "-" ? a - b : m[2] === "*" ? a * b : m[2] === "/" ? a / b : a;
+  return Number.isFinite(n) ? n : undefined;
+}
+const show = (v: number | undefined, digits: number) => (v === undefined ? "" : String(Math.round(v * 10 ** digits) / 10 ** digits));
+
+export function NumField({ label, name, value, unit, digits = 2, step = 1, min = -Infinity, max = Infinity, disabled, onSet }: {
+  label: ReactNode; name: string; value: number | undefined; unit?: string; digits?: number; step?: number; min?: number; max?: number; disabled?: boolean; onSet: (v: number) => void;
+}) {
+  const [draft, setDraft] = useState<string>();
+  const shown = show(value, digits);
+  useEffect(() => setDraft(undefined), [shown]);
+  const commit = () => {
+    const n = draft === undefined ? undefined : readNumber(draft);
+    setDraft(undefined);
+    if (n !== undefined && show(n, digits) !== shown) onSet(Math.min(max, Math.max(min, n)));
+  };
+  return (
+    <label className="num">
+      <span className="cell-name">{label}</span>
+      <span className="num-box">
+        <input inputMode="decimal" aria-label={name} value={draft ?? shown} placeholder={value === undefined ? "mixed" : undefined} disabled={disabled}
+          onChange={(e) => setDraft(e.target.value)} onFocus={(e) => e.target.select()} onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commit();
+            if (e.key === "Escape") { setDraft(undefined); e.stopPropagation(); }
+            if ((e.key === "ArrowUp" || e.key === "ArrowDown") && value !== undefined) { e.preventDefault(); setDraft(undefined); onSet(Math.min(max, Math.max(min, value + (e.key === "ArrowUp" ? 1 : -1) * step * (e.shiftKey ? 10 : 1)))); }
+          }} />
+        {unit && <span className="num-unit" aria-hidden="true">{unit}</span>}
+      </span>
+    </label>
+  );
+}
+
+export function Slider({ label, value, onSet, tone }: { label: string; value: number; onSet: (v: number) => void; tone?: string }) {
+  const pc = Math.round(value * 1000) / 10;
+  return (
+    <div className="slider">
+      <span aria-hidden="true">{label}</span>
+      <input type="range" min={0} max={100} step={1} value={pc} aria-label={label} style={{ "--tone": tone ?? "var(--accent)" } as CSSProperties} onChange={(e) => onSet(Number(e.target.value) / 100)} />
+      <NumField label="" name={`${label} percent`} value={pc} unit="%" digits={1} min={0} max={100} onSet={(v) => onSet(v / 100)} />
+    </div>
+  );
+}
+
+const P: Record<string, ReactNode> = {
+  select: <path d="M6 3v16l4.2-4 2.8 6 2.6-1.2-2.8-5.8H18z" />,
+  nodes: <><path d="M5 19C5 10 10 5 19 5" /><rect x="3" y="17" width="4" height="4" /><rect x="17" y="3" width="4" height="4" /></>,
+  pen: <><path d="M4 20l2-8 6-6 6 6-6 6z" /><path d="M4 20l6-6" /><path d="M13 5l2-2 6 6-2 2" /></>,
+  text: <path d="M5 7V5h14v2M12 5v14M9 19h6" />,
+  rect: <rect x="4" y="6" width="16" height="12" />,
+  ellipse: <ellipse cx="12" cy="12" rx="8.5" ry="6.5" />,
+  line: <path d="M5 19 19 5" />,
+  image: <><rect x="3.5" y="5" width="17" height="14" /><path d="m4 17 5-5 4 4 3-3 4 4" /><circle cx="15.5" cy="9" r="1.4" /></>,
+  hand: <path d="M7 12V6.5a1.5 1.5 0 0 1 3 0V11V4.5a1.5 1.5 0 0 1 3 0V11V5.5a1.5 1.5 0 0 1 3 0V12V8.5a1.5 1.5 0 0 1 3 0V15c0 4-2.5 6-6 6s-5-1.5-6.5-4L4 13.5c-.7-1.3 1-2.5 2-1.3z" />,
+  several: <><rect x="3.5" y="3.5" width="11" height="11" strokeDasharray="3 2" /><path d="M17 13v8M13 17h8" /></>,
+  left: <path d="M4 3v18M8 7h11v3H8zM8 14h7v3H8z" />,
+  centre: <path d="M12 3v4M12 10v4M12 17v4M5 7h14v3H5zM8 14h8v3H8z" />,
+  right: <path d="M20 3v18M5 7h11v3H5zM9 14h7v3H9z" />,
+  top: <path d="M3 4h18M7 8v11h3V8zM14 8v7h3V8z" />,
+  middle: <path d="M3 12h4M10 12h4M17 12h4M7 5v14h3V5zM14 8v8h3V8z" />,
+  bottom: <path d="M3 20h18M7 5v11h3V5zM14 9v7h3V9z" />,
+  across: <path d="M4 4v16M20 4v16M10 7h4v10h-4z" />,
+  down: <path d="M4 4h16M4 20h16M7 10h10v4H7z" />,
+  front: <><path d="M8 8h12v12H8z" fill="currentColor" /><path d="M5 16H4V4h12v1" /></>,
+  forward: <path d="M12 20V6M6 11l6-6 6 6" />,
+  backward: <path d="M12 4v14M6 13l6 6 6-6" />,
+  back: <><path d="M4 4h12v12H4z" fill="currentColor" /><path d="M19 8h1v12H8v-1" /></>,
+  start: <path d="M4 6h16M4 11h10M4 16h13" />,
+  mid: <path d="M4 6h16M7 11h10M5.5 16h13" />,
+  end: <path d="M4 6h16M10 11h10M7 16h13" />,
+  eye: <><path d="M2.5 12C5 7.5 8.5 5.5 12 5.5s7 2 9.5 6.5c-2.5 4.5-6 6.5-9.5 6.5S5 16.5 2.5 12z" /><circle cx="12" cy="12" r="3" /></>,
+  eyeoff: <><path d="M2.5 12C5 7.5 8.5 5.5 12 5.5s7 2 9.5 6.5c-2.5 4.5-6 6.5-9.5 6.5S5 16.5 2.5 12z" /><path d="M4 20 20 4" /></>,
+  lock: <><rect x="5" y="11" width="14" height="9" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
+  unlock: <><rect x="5" y="11" width="14" height="9" /><path d="M8 11V8a4 4 0 0 1 7.5-2" /></>,
+  link: <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />,
+  flipx: <path d="M12 3v18M9 7v10H3zM15 7v10h6z" />,
+  flipy: <path d="M3 12h18M7 9h10V3zM7 15h10v6z" />,
+};
+export const Icon = ({ name }: { name: string }) => (
+  <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{P[name]}</svg>
+);
+export const IconButton = ({ icon, name, onClick, disabled, pressed }: { icon: string; name: string; onClick: () => void; disabled?: boolean; pressed?: boolean }) => (
+  <button type="button" className="icon" aria-label={name} title={name} disabled={disabled} {...(pressed === undefined ? {} : { "aria-pressed": pressed })} onClick={onClick}><Icon name={icon} /></button>
+);

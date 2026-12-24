@@ -1,3 +1,4 @@
+import type { PageModel } from "../draw/model";
 import type { LabelDoc, ProductSnapshot } from "../model/types";
 
 /** Labels, products and settings kept on this device, in IndexedDB. */
@@ -6,10 +7,13 @@ let opening: Promise<IDBDatabase> | undefined;
 
 function open(): Promise<IDBDatabase> {
   return (opening ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
-    req.onupgradeneeded = () => {
-      req.result.createObjectStore("labels", { keyPath: "id" });
-      req.result.createObjectStore("kv");
+    const req = indexedDB.open(DB, 2);
+    req.onupgradeneeded = (e) => {
+      if (e.oldVersion < 1) {
+        req.result.createObjectStore("labels", { keyPath: "id" });
+        req.result.createObjectStore("kv");
+      }
+      if (e.oldVersion < 2) req.result.createObjectStore("drawings", { keyPath: "id" });
     };
     req.onsuccess = () => {
       // iOS closes idle databases; open again on the next use.
@@ -21,12 +25,14 @@ function open(): Promise<IDBDatabase> {
   }));
 }
 
-async function run<T>(store: "labels" | "kv", mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+type StoreName = "labels" | "kv" | "drawings";
+const run = <T>(store: StoreName, mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => runAll([store], mode, (tx) => op(tx.objectStore(store)));
+async function runAll<T>(stores: StoreName[], mode: IDBTransactionMode, op: (tx: IDBTransaction) => IDBRequest<T>): Promise<T> {
   const attempt = async () => {
     const db = await open();
     return new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(store, mode);
-      const req = op(tx.objectStore(store));
+      const tx = db.transaction(stores, mode);
+      const req = op(tx);
       tx.oncomplete = () => resolve(req.result);
       tx.onabort = tx.onerror = () => reject(tx.error ?? req.error);
     });
@@ -49,12 +55,50 @@ export async function deleteLabel(id: string): Promise<void> {
 }
 
 let askedToPersist = false;
+function askToPersist() {
+  if (askedToPersist) return;
+  askedToPersist = true;
+  void navigator.storage?.persist?.().catch(() => false);
+}
 export async function saveLabel(doc: LabelDoc): Promise<void> {
   await run("labels", "readwrite", (s) => s.put(doc));
-  if (!askedToPersist) {
-    askedToPersist = true;
-    void navigator.storage?.persist?.().catch(() => false);
-  }
+  askToPersist();
+}
+
+/** A PDF being edited. Its pages and the file they refer to are kept apart, so the list stays quick. */
+export interface Drawing {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Finished size of the first page. */
+  sizeMm: [number, number];
+  exports: Array<{ at: string; by: string; file: string }>;
+}
+/** One entry per page of the file; null until it was opened. */
+export interface DrawingPages { pages: Array<PageModel | null>; at: number }
+
+export const listDrawings = async (): Promise<Drawing[]> =>
+  (await run<Drawing[]>("drawings", "readonly", (s) => s.getAll())).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+export async function getDrawing(id: string): Promise<{ drawing: Drawing; pages: DrawingPages; file: Uint8Array } | undefined> {
+  const drawing = await run<Drawing | undefined>("drawings", "readonly", (s) => s.get(id));
+  const [pages, file] = await Promise.all([getKv<DrawingPages>(`drawing-pages:${id}`), getKv<Uint8Array>(`drawing-file:${id}`)]);
+  return drawing && pages && file ? { drawing, pages, file } : undefined;
+}
+/** All or nothing: the pages point into the file. `file` is left out when it did not change. */
+export async function saveDrawing(drawing: Drawing, pages: DrawingPages, file?: Uint8Array): Promise<void> {
+  await runAll(["drawings", "kv"], "readwrite", (tx) => {
+    if (file) tx.objectStore("kv").put(file, `drawing-file:${drawing.id}`);
+    tx.objectStore("kv").put(pages, `drawing-pages:${drawing.id}`);
+    return tx.objectStore("drawings").put(drawing);
+  });
+  askToPersist();
+}
+export async function deleteDrawing(id: string): Promise<void> {
+  await runAll(["drawings", "kv"], "readwrite", (tx) => {
+    for (const k of ["drawing-file", "drawing-pages", "preview"]) tx.objectStore("kv").delete(`${k}:${id}`);
+    return tx.objectStore("drawings").delete(id);
+  });
 }
 
 export const getKv = <T>(key: string) => run<T | undefined>("kv", "readonly", (s) => s.get(key));

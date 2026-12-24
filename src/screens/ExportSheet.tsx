@@ -1,13 +1,13 @@
 import type { ArtboardHandle, Issue } from "@crasi/prepress";
 import { useEffect, useRef, useState } from "react";
 import { getSettings, setSettings } from "../data/store";
-import { canShare, download, KINDS, labelFile, makePdf, share, type ExportKind, type MadeFile } from "../export/exportLabel";
+import { canShare, download, KINDS, labelFile, labelTitle, makePdf, share, type ExportKind, type MadeFile } from "../export/exportLabel";
 import type { ExportRecord, LabelDoc } from "../model/types";
 import { groupIssues } from "../ui/issues";
 import { Sheet } from "../ui/Sheet";
 
-export function ExportSheet({ doc, issues, artboard, onClose, onExported }: {
-  doc: LabelDoc; issues: Issue[]; artboard: ArtboardHandle; onClose: () => void; onExported: (r: ExportRecord) => void;
+export function ExportSheet({ doc, issues, artboard, onClose, onExported, onDraw }: {
+  doc: LabelDoc; issues: Issue[]; artboard: ArtboardHandle; onClose: () => void; onExported: (r: ExportRecord) => void; onDraw: (drawing: string) => void;
 }) {
   const errors = issues.filter((i) => i.level === "error").length;
   const warnings = issues.length - errors;
@@ -40,6 +40,19 @@ export function ExportSheet({ doc, issues, artboard, onClose, onExported }: {
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
     } finally {
+      setBusy(false);
+    }
+  };
+  /** The label as a PDF in the drawing editor. The label itself stays as it is. */
+  const draw = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const { openPdf } = await import("../draw/files");
+      const m = await makePdf(artboard, doc, "drawing");
+      onDraw(await openPdf(await m.file.arrayBuffer(), labelTitle(doc)));
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
       setBusy(false);
     }
   };
@@ -98,6 +111,9 @@ export function ExportSheet({ doc, issues, artboard, onClose, onExported }: {
         ) : null}
         {problem && <p className="bad" role="alert">{problem}</p>}
         <button type="button" className="btn primary" disabled={blocked || !signed || busy} onClick={() => void make()}>{busy ? "Making the PDF…" : "Make PDF"}</button>
+        <p className="muted small">
+          Need shapes, artwork or a free layout? <button type="button" className="link" disabled={busy} onClick={() => void draw()}>Edit it as a drawing</button>. That makes a copy; later changes to the label do not reach it, and the food checks stop there.
+        </p>
         <p className="muted small">
           Labels are kept on this device only. <button type="button" className="link" onClick={() => { const f = labelFile(doc); if (canShare(f)) void send(f); else download(f); }}>Save a copy of the label</button> to open it on another one.
         </p>

@@ -31,8 +31,11 @@ export interface MadeFile {
   pageSizeMm: [number, number];
 }
 
-export async function makePdf(artboard: ArtboardHandle, doc: LabelDoc, kind: ExportKind): Promise<MadeFile> {
-  const res = await exportPDF({ current: artboard }, { ...KINDS[kind].options, title: labelTitle(doc) });
+/** What the drawing editor starts from: editable text, bleed, no marks, and errors allowed. */
+const DRAWING: ExportPDFOptions = { colorMode: "cmyk", marks: false, editable: true, failOn: "never" };
+export async function makePdf(artboard: ArtboardHandle, doc: LabelDoc, purpose: ExportKind | "drawing"): Promise<MadeFile> {
+  const kind = purpose === "drawing" ? "illustrator" : purpose;
+  const res = await exportPDF({ current: artboard }, { ...(purpose === "drawing" ? DRAWING : KINDS[kind].options), title: labelTitle(doc) });
   return { file: new File([res.bytes as Uint8Array<ArrayBuffer>], fileName(doc, kind), { type: "application/pdf" }), kind, issues: res.issues, warnings: res.warnings, pageSizeMm: res.pageSizeMm };
 }
 
