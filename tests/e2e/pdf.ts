@@ -4,6 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PDFDocument } from "pdf-lib";
 
+export interface Word { text: string; x: number; y: number }
+/** The words of the first page in drawing order, with where each one starts, in mm. */
+export function readWords(file: string): Word[] {
+  const html = execFileSync("pdftotext", ["-bbox", "-raw", "-l", "1", file, "-"], { encoding: "utf8" });
+  return [...html.matchAll(/xMin="([\d.]+)" yMin="([\d.]+)"[^>]*>(.*?)<\/word>/g)].map((m) => ({ text: m[3]!, x: mm(Number(m[1])), y: mm(Number(m[2])) }));
+}
+
 const mm = (pt: number) => Math.round((pt / 72) * 25.4 * 100) / 100;
 
 export async function readPdf(data: Buffer) {

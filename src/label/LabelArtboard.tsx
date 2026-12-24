@@ -1,6 +1,6 @@
 import { Artboard, Barcode, defaultRules, InkProvider, Line, MandatoryText, minXHeightMm, Panel, type ArtboardHandle, type Issue } from "@crasi/prepress";
 import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode, type Ref } from "react";
-import { formatNet, formatNumber, resolve } from "../model/fields";
+import { formatGrams, formatNet, formatNumber, resolve } from "../model/fields";
 import { joinNames, STRINGS } from "../model/strings";
 import type { Block, LabelDoc, Nutrient, PanelDoc } from "../model/types";
 import { emphasise, type Segment } from "../rules/allergens";
@@ -25,6 +25,10 @@ const TYPE: CSSProperties = { fontFamily: LABEL_FONT, textRendering: "geometricP
 
 const Rich = ({ segments }: { segments: Segment[] }) => segments.map((s, i) => (s.bold ? <strong key={i} style={{ fontWeight: 700 }}>{s.text}</strong> : <span key={i}>{s.text}</span>));
 
+const GROW: Record<string, number> = { info: 1.2, table: 1.1 };
+/** Sizes go in steps, so that browsers settle on the same one. */
+const STEP = 0.02;
+
 /**
  * A panel whose text shrinks together until it fits, but never below the legal
  * minimum. The factor is found by measuring, through a CSS variable, so it
@@ -37,19 +41,20 @@ function FitPanel({ panel, children }: { panel: PanelDoc; children: ReactNode })
     const el = inner.current;
     const box = el?.parentElement;
     if (!el || !box) return;
-    const fits = (k: number) => {
-      el.style.setProperty("--fit", String(k));
+    const fits = (step: number) => {
+      el.style.setProperty("--fit", (step * STEP).toFixed(2));
       return el.getBoundingClientRect().height <= box.getBoundingClientRect().height + 0.01 && el.scrollWidth <= el.clientWidth + 1;
     };
-    if (fits(1)) return;
-    let lo = 0.3;
-    let hi = 1;
-    for (let i = 0; i < 9; i++) {
-      const mid = (lo + hi) / 2;
-      if (fits(mid)) lo = mid;
-      else hi = mid;
+    // With little text the lists may grow a little: easier to read, and less empty paper.
+    let high = Math.round((GROW[panel.name] ?? 1) / STEP);
+    if (fits(high)) return;
+    let low = Math.round(0.3 / STEP);
+    while (high - low > 1) {
+      const mid = Math.floor((low + high) / 2);
+      if (fits(mid)) low = mid;
+      else high = mid;
     }
-    el.style.setProperty("--fit", lo.toFixed(4));
+    fits(low);
   });
   return (
     <Panel name={panel.name} x={panel.x} y={panel.y} width={panel.width} height={panel.height} face="label" style={{ justifyContent: panel.justify === "end" ? "flex-end" : "flex-start" }}>
@@ -125,7 +130,6 @@ export function LabelArtboard({ doc, selected, guides = true, onIssues, ref }: P
       case "nutrition": {
         const n = resolve(doc, "nutrition").value;
         if (!n) return null;
-        const g = (v: number) => `${formatNumber(v, l, 2)}\u00a0g`;
         const row = (id: string, label: string, value: string, o: { bold?: boolean; indent?: boolean } = {}) => (
           <div key={id} style={{ display: "flex", justifyContent: "space-between", gap: "1.5mm", padding: "0.18mm 0" }}>
             {text(b, `nutrition.${id}`, label, { role: "nutrition", weight: o.bold ? 700 : 400, lineHeight: 1.12, style: { flex: "1 1 0", minWidth: "min-content", ...(o.indent ? { paddingLeft: "1.2mm" } : {}) } })}
@@ -140,7 +144,7 @@ export function LabelArtboard({ doc, selected, guides = true, onIssues, ref }: P
             <Line thickness={0.75} name="nutrition.rule" />
             {rows.map((r, i) => [
               i > 0 && !r.indent ? <Line key={`${r.id}-line`} thickness={0.3} name={`nutrition.${r.id}.rule`} /> : null,
-              row(r.id, s.nutrients[r.id], r.id === "energyKj" ? energy : g(n.values[r.id]!), r.indent ? { indent: true } : {}),
+              row(r.id, s.nutrients[r.id], r.id === "energyKj" ? energy : formatGrams(r.id, n.values[r.id]!, l), r.indent ? { indent: true } : {}),
             ])}
           </div>
         );

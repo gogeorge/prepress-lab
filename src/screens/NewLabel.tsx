@@ -38,7 +38,7 @@ function PickProduct({ onPick }: { onPick: (p: ProductSnapshot) => void }) {
       if (e instanceof SignedOutError) setState("signed-out");
       else {
         setState("ready");
-        setProblem(navigator.onLine ? (e as Error).message : "You are offline. These are the products from the last time you were connected.");
+        setProblem(navigator.onLine ? (e as Error).message : "You are offline. These are the products from the last time you were connected, if there were any.");
       }
     }
   };

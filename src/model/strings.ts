@@ -2,7 +2,7 @@ import type { Allergen, Locale, Nutrient } from "./types";
 
 /**
  * Fixed wording printed on labels. The nutrition rows (Annex XV), the
- * best-before phrase (Annex X) and the sweetener, aspartame and polyol
+ * date phrases (Annex X) and the sweetener, aspartame and polyol
  * statements (Annex III) are quoted from Regulation (EU) No 1169/2011 as
  * published in each language in 2011. The other phrases (storage, lot, origin,
  * "may contain") have no prescribed wording; they are the studio's own.
@@ -15,6 +15,8 @@ export interface LabelStrings {
   storage: string;
   operator: string;
   bestBefore: string;
+  bestBeforeEnd: string;
+  useBy: string;
   lot: string;
   origin: (country: string) => string;
   originEu: string;
@@ -40,6 +42,8 @@ export const STRINGS: Record<Locale, LabelStrings> = {
     storage: "Storage",
     operator: "Food business operator",
     bestBefore: "Best before: see date on pack",
+    bestBeforeEnd: "Best before end: see date on pack",
+    useBy: "Use by: see date on pack",
     lot: "Lot: see pack",
     origin: (c) => `Country of origin: ${c}`,
     originEu: "Produced in the EU",
@@ -68,6 +72,8 @@ export const STRINGS: Record<Locale, LabelStrings> = {
     storage: "Condiții de păstrare",
     operator: "Operator din sectorul alimentar",
     bestBefore: "A se consuma de preferință înainte de: vezi data de pe ambalaj",
+    bestBeforeEnd: "A se consuma de preferință înainte de sfârșitul: vezi data de pe ambalaj",
+    useBy: "Expiră la: vezi data de pe ambalaj",
     lot: "Lot: vezi ambalajul",
     origin: (c) => `Țara de origine: ${c}`,
     originEu: "Produs în UE",
@@ -96,6 +102,8 @@ export const STRINGS: Record<Locale, LabelStrings> = {
     storage: "Съхранение",
     operator: "Стопански субект",
     bestBefore: "Най-добър до: виж датата върху опаковката",
+    bestBeforeEnd: "Годен за употреба до края на: виж датата върху опаковката",
+    useBy: "Използвай преди: виж датата върху опаковката",
     lot: "Партида: виж опаковката",
     origin: (c) => `Страна на произход: ${c}`,
     originEu: "Произведено в ЕС",
@@ -124,6 +132,8 @@ export const STRINGS: Record<Locale, LabelStrings> = {
     storage: "Συνθήκες φύλαξης",
     operator: "Υπεύθυνος επιχείρησης τροφίμων",
     bestBefore: "Ανάλωση κατά προτίμηση πριν από: βλ. ημερομηνία στη συσκευασία",
+    bestBeforeEnd: "Ανάλωση κατά προτίμηση πριν από το τέλος: βλ. ημερομηνία στη συσκευασία",
+    useBy: "Ανάλωση έως: βλ. ημερομηνία στη συσκευασία",
     lot: "Παρτίδα: βλ. συσκευασία",
     origin: (c) => `Χώρα καταγωγής: ${c}`,
     originEu: "Παράγεται στην ΕΕ",

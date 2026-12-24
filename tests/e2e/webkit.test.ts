@@ -12,8 +12,12 @@ import { snapshotFrom } from "../../src/model/product";
 import { createLabel } from "../../src/model/template";
 import { LOCALES } from "../../src/model/types";
 import { rows } from "../fixtures";
-import { readPdf } from "./pdf";
+import { readPdf, readWords } from "./pdf";
+
 import { CAPTURE, launch, serve } from "./servers";
+
+/** Browsers round line heights differently, which adds up to about 0.3 mm down a column. A line is over 2 mm. */
+const SAME_PLACE_MM = 0.5;
 
 const DRIVER = "/usr/bin/WebKitWebDriver";
 const label = (locale: (typeof LOCALES)[number], trim: [number, number]) =>
@@ -90,7 +94,12 @@ describe.skipIf(!existsSync(DRIVER))("Safari's engine", () => {
         if (process.env.KEEP) for (const [n, d] of [["chromium", a.data], ["webkit", b.data]] as const) writeFileSync(join(process.env.KEEP || tmpdir(), `${doc.id}-${n}.pdf`), Buffer.from(d, "base64"));
         expect(wk.trim).toEqual(doc.size.trim);
         expect(wk.media).toEqual(cr.media);
-        expect(wk.lines, doc.id).toEqual(cr.lines);
+        // Every word starts in the same place, so lines break at the same words.
+        const [w, c] = [readWords(wk.file), readWords(cr.file)];
+        expect(w.length).toBeGreaterThan(60);
+        expect(w.map((x) => x.text), doc.id).toEqual(c.map((x) => x.text));
+        const off = w.map((x, i) => ({ word: x.text, mm: Math.max(Math.abs(x.x - c[i]!.x), Math.abs(x.y - c[i]!.y)) })).filter((x) => x.mm > SAME_PLACE_MM);
+        expect(off, doc.id).toEqual([]);
       }
     } finally {
       await browser.close();

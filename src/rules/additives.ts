@@ -20,12 +20,12 @@ export const CLASS_WORDS: Record<AdditiveClass, Partial<Record<Locale, string[]>
   "bulking agent": { en: ["bulking"], ro: ["incarcare"], bg: ["обемообразу", "пълнител"], el: ["διογκωτικ"] },
   colour: { en: ["colour", "color"], ro: ["colorant"], bg: ["оцветител"], el: ["χρωστικ"] },
   emulsifier: { en: ["emulsifier"], ro: ["emulgator", "emulsifiant"], bg: ["емулгатор"], el: ["γαλακτωματοπ"] },
-  "emulsifying salt": { en: ["emulsifying"], ro: ["sare de topire", "saruri de topire", "emulsifiere"], bg: ["емулгиращ"], el: ["γαλακτωματοπ"] },
+  "emulsifying salt": { en: ["emulsifying"], ro: ["sare de topire", "saruri de topire", "emulsifiere"], bg: ["емулгиращ", "емулгаторни"], el: ["γαλακτωματοπ"] },
   "firming agent": { en: ["firming"], ro: ["intarire"], bg: ["втвърд"], el: ["σκληρυντικ"] },
   "flavour enhancer": { en: ["flavour enhancer", "flavor enhancer"], ro: ["potentiator", "amplificator"], bg: ["овкусител"], el: ["ενισχυτικ"] },
   "flour treatment agent": { en: ["flour treatment"], ro: ["tratare a fainii"], bg: ["обработка на брашно"], el: ["αλευρ"] },
-  "gelling agent": { en: ["gelling"], ro: ["gelifiant"], bg: ["желира"], el: ["πηκτωματογον"] },
-  "glazing agent": { en: ["glazing"], ro: ["glazurare"], bg: ["глазир"], el: ["γλασαρισματ", "στιλβωτικ"] },
+  "gelling agent": { en: ["gelling"], ro: ["gelifiant", "gelatinizant"], bg: ["желира"], el: ["πηκτωματογον"] },
+  "glazing agent": { en: ["glazing"], ro: ["glazurare"], bg: ["глазир"], el: ["γλασαρισμα", "στιλβωτικ"] },
   humectant: { en: ["humectant"], ro: ["umectant", "umezire"], bg: ["влагозадърж"], el: ["υγροσκοπικ", "υγραντικ"] },
   "modified starch": { en: ["starch"], ro: ["amidon"], bg: ["нишесте"], el: ["αμυλο"] },
   "packaging gas": { en: ["gas", "protective atmosphere"], ro: ["gaz", "atmosfera protectoare"], bg: ["газ"], el: ["αερι"] },
@@ -35,6 +35,39 @@ export const CLASS_WORDS: Record<AdditiveClass, Partial<Record<Locale, string[]>
   sweetener: { en: ["sweetener"], ro: ["indulcitor"], bg: ["подсладител"], el: ["γλυκαντικ"] },
   thickener: { en: ["thickener"], ro: ["ingrosare", "agent de ingrosare"], bg: ["сгъстител"], el: ["πυκνωτικ"] },
 };
+
+/** Official names of the categories in Annex VII, Part C, for the fixes and messages. English is the key itself. */
+export const CLASS_NAMES: Record<Exclude<AdditiveClass, "packaging gas">, Record<"ro" | "bg" | "el", string>> = {
+  acid: { ro: "acidifiant", bg: "киселина", el: "μέσο οξίνισης" },
+  "acidity regulator": { ro: "corector de aciditate", bg: "регулатор на киселинност", el: "ρυθμιστής οξύτητας" },
+  "anti-caking agent": { ro: "agent antiaglomerant", bg: "антислепващ агент", el: "αντισυσσωματωτικό" },
+  "anti-foaming agent": { ro: "antispumant", bg: "антипенител", el: "αντιαφριστικό" },
+  antioxidant: { ro: "antioxidant", bg: "антиоксидант", el: "αντιοξειδωτικό" },
+  "bulking agent": { ro: "agent de încărcare", bg: "пълнител", el: "διογκωτικό" },
+  colour: { ro: "colorant", bg: "оцветител", el: "χρωστική ουσία" },
+  emulsifier: { ro: "emulsifiant", bg: "емулгатор", el: "γαλακτωματοποιητής" },
+  "emulsifying salt": { ro: "săruri de topire", bg: "емулгаторни соли", el: "γαλακτωματοποιητικά άλατα" },
+  "firming agent": { ro: "agent de întărire", bg: "втвърдител", el: "σκληρυντικό" },
+  "flavour enhancer": { ro: "potențiator de aromă", bg: "овкусител", el: "ενισχυτικό γεύσης" },
+  "flour treatment agent": { ro: "agent de tratare a făinii", bg: "агент за обработка на брашното", el: "βελτιωτικό αλεύρων" },
+  "gelling agent": { ro: "agent gelatinizant", bg: "желиращ агент", el: "πηκτωματογόνο" },
+  "glazing agent": { ro: "agent de glazurare", bg: "глазиращ агент", el: "υλικό για γλασάρισμα" },
+  humectant: { ro: "agent de umezire", bg: "влагозадържащ агент", el: "υγροσκοπικό μέσο" },
+  "modified starch": { ro: "amidon modificat", bg: "модифицирано нишесте", el: "τροποποιημένο άμυλο" },
+  preservative: { ro: "conservant", bg: "консервант", el: "συντηρητικό" },
+  "raising agent": { ro: "agent de afânare", bg: "набухвател", el: "διογκωτικό αρτοποιίας" },
+  stabiliser: { ro: "stabilizator", bg: "стабилизатор", el: "σταθεροποιητής" },
+  sweetener: { ro: "îndulcitor", bg: "подсладител", el: "γλυκαντικό" },
+  thickener: { ro: "agent de îngroșare", bg: "сгъстител", el: "πυκνωτικό μέσο" },
+};
+export const className = (c: AdditiveClass, locale: Locale) => (locale === "en" || c === "packaging gas" ? c : CLASS_NAMES[c][locale]);
+
+/**
+ * Whether an additive's function is clear from its number alone. The law asks
+ * for the function it has in this food, so where there is a real choice (cocoa
+ * with E501, say) the studio only gives an example and a person decides.
+ */
+export const hasOneFunction = (classes: AdditiveClass[]) => classes.length === 1 || classes[0] === "emulsifier" || (classes[0] === "sweetener" && classes.length === 2);
 
 /** E-number → classes it may be declared under, the usual one first. */
 export const E_NUMBERS: Record<string, AdditiveClass[]> = {};

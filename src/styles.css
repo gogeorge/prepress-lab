@@ -71,8 +71,11 @@ input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; min-hei
 .label-what { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
 .label-what .muted { font-size: 0.85rem; }
 .label-more { display: flex; gap: 22px; padding: 6px 16px 14px; font-size: 0.9rem; }
-.thumb { width: 44px; height: 44px; flex: none; display: grid; place-items: center; }
+.thumb { width: 72px; height: 60px; flex: none; display: grid; place-items: center; }
 .thumb span { background: var(--bg); border: 1.5px solid var(--muted); border-radius: 2px; }
+.thumb { grid-template: 100% / 100%; }
+.thumb img { max-width: 72px; max-height: 60px; border: 1px solid var(--line); border-radius: 2px; background: #fff; }
+.search { margin-bottom: 14px; }
 .status { flex: 0 1 auto; max-width: 42%; font-size: 0.8rem; font-weight: 600; padding: 3px 9px; border-radius: 8px; background: var(--bg); }
 .status.error, .count.error { background: var(--error-bg); color: var(--error); }
 .status.warn, .count.warn { background: var(--warn-bg); color: var(--warn); }
@@ -110,20 +113,26 @@ input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; min-hei
 /* Fingers pinch and double tap; they only need the way back. */
 @media (pointer: coarse) { .canvas-zoom button:not(.fit) { display: none; } .canvas-zoom .fit { border: 0; padding: 0 16px; } .canvas:not([data-moved]) .canvas-zoom { display: none; } }
 .tabs { grid-row: 4; display: flex; border-top: 1px solid var(--line); padding: 0 var(--right) 0 var(--left); }
-.tabs button { flex: 1; min-height: 50px; background: none; border: 0; border-bottom: 2px solid transparent; font-weight: 600; color: var(--muted); }
-.editor.open .tabs [aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.tablist { flex: 1; display: flex; }
+.tablist button { flex: 1; min-height: 50px; background: none; border: 0; border-bottom: 2px solid transparent; font-weight: 600; color: var(--muted); }
+.editor.open .tablist [aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.step { flex: none; width: 48px; border: 0; background: none; color: var(--text); display: grid; place-items: center; }
+.step:disabled { color: var(--muted); opacity: 0.45; cursor: default; }
 .count { display: inline-block; min-width: 24px; padding: 0 7px; margin-left: 3px; border-radius: 12px; font-size: 0.85rem; text-align: center; }
 .side { grid-row: 5; height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: var(--bottom); }
 .editor:not(.open) .tabs { padding-bottom: var(--bottom); }
 .editor:not(.open) .side { padding: 0; visibility: hidden; }
 .editor.open .side { height: 46dvh; }
+/* Keyboard up on a phone: the label keeps a strip at the top, the field being typed in gets the rest. */
+[data-keyboard] .editor { position: fixed; inset: 0 0 auto; height: var(--visible-h); transform: translateY(var(--visible-y)); }
+[data-keyboard] .editor.open .side { height: calc(var(--visible-h) * 0.48); padding-bottom: 0; }
 @media (min-width: 820px), (orientation: landscape) and (min-width: 640px) {
   .editor { grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr) clamp(290px, 34vw, 400px); }
   .bar, .editor > .banner { grid-column: 1 / -1; }
   .canvas { grid-area: 3 / 1 / 5 / 2; }
   .tabs, .editor:not(.open) .tabs { grid-area: 3 / 2; border: 0; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 0 var(--right) 0 0; }
-  .side, .editor.open .side, .editor:not(.open) .side { grid-area: 4 / 2; height: auto; visibility: visible; border-left: 1px solid var(--line); padding: 0 var(--right) var(--bottom) 0; }
-  .editor .tabs [aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+  .side, .editor.open .side, .editor:not(.open) .side, [data-keyboard] .editor.open .side { grid-area: 4 / 2; height: auto; visibility: visible; border-left: 1px solid var(--line); padding: 0 var(--right) var(--bottom) 0; }
+  .editor .tablist [aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
 }
 
 .issue { padding: 6px 16px 14px; border-bottom: 1px solid var(--line); }

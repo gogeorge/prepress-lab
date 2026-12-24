@@ -8,7 +8,7 @@ import type { PreflightDocument, PreflightRule, RuleFinding } from "@crasi/prepr
 import { formatNumber, resolve } from "../model/fields";
 import { STRINGS } from "../model/strings";
 import type { Allergen, FieldKey, LabelDoc, Nutrition } from "../model/types";
-import { ASPARTAME, CLASS_WORDS, E_NUMBERS, POLYOL_CODES, POLYOL_NAMES, SWEETENER_NAMES } from "./additives";
+import { ASPARTAME, className, CLASS_WORDS, hasOneFunction, E_NUMBERS, POLYOL_CODES, POLYOL_NAMES, SWEETENER_NAMES } from "./additives";
 import { findAllergens, hasMarks, stripMarks } from "./allergens";
 
 /** Lower case without accents. Not length-preserving. */
@@ -70,6 +70,8 @@ export const required: Check = (doc) => {
   }
   const storage = resolve(doc, "storage");
   if (storage.value === undefined && storage.otherLocales?.length) out.push({ level: "warn", node: "storage", message: `The storage instructions are not translated into ${lang}.` });
+  if (doc.date === "useBy" && storage.value === undefined && !storage.otherLocales?.length)
+    out.push({ level: "error", node: "storage", message: 'A "use by" date must be followed by the storage conditions (EU 1169/2011, Annex X).' });
   return out;
 };
 
@@ -129,7 +131,15 @@ export const additives: Check = (doc) => {
     // Several additives can share one class word: "emulsifiers (E322, E476)".
     const before = normalise(text.slice(Math.max(0, index - 90), index));
     const words = classes.flatMap((c) => [...(CLASS_WORDS[c][doc.locale] ?? []), ...(CLASS_WORDS[c].en ?? [])]);
-    if (!has(before, words)) out.push({ level: "warn", node: "ingredients", message: `${code} should follow its function, for example "${classes[0]}: ${code}".` });
+    if (has(before, words)) continue;
+    const written = `${className(classes[0]!, doc.locale)}: `;
+    out.push({
+      level: "warn",
+      node: "ingredients",
+      message: hasOneFunction(classes) ? `${code} must follow its function: "${written}${code}".` : `${code} must follow the function it has here, for example "${written}${code}". It can have others: ${classes.slice(1).map((c) => className(c, doc.locale)).join(", ")}.`,
+      // Asterisks shift positions, so only offer the fix on plain text.
+      ...(hasOneFunction(classes) && raw === text ? { fix: fieldFix("ingredients", raw.slice(0, index) + written + raw.slice(index), `Write "${written}${code}"`) } : {}),
+    });
   }
   return out;
 };

@@ -107,6 +107,9 @@ export interface PanelDoc {
   blocks: Block[];
 }
 
+/** "day": best before. "month": month or year only, "best before end". "useBy": perishable food. */
+export type DateKind = "day" | "month" | "useBy";
+
 export interface ExportRecord {
   at: string;
   by: string;
@@ -124,6 +127,8 @@ export interface LabelDoc {
   /** The package's largest side is under 80 cm²: the smaller text minimum applies. */
   smallPack: boolean;
   locale: Locale;
+  /** What the date on the pack shows, which decides the words before it. Absent in older labels: a day. */
+  date?: DateKind;
   inks: Record<string, { cmyk: [number, number, number, number]; preview: string; label?: string }>;
   product: ProductSnapshot;
   /** Changes made in the studio, by field, or "<locale>/<field>" for text that differs by language. */

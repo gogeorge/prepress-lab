@@ -189,6 +189,112 @@ it("moves a label to another device as a file, without replacing one that is the
   await page.getByText("This is not a label file.").waitFor();
 });
 
+it("backs up every label to one file, and adds back only what is missing", async () => {
+  const page = await open();
+  await make(page, /Hazelnut spread/);
+  await page.waitForTimeout(900);
+  await page.getByRole("button", { name: "‹ Labels" }).click();
+  await page.locator(".thumb img").waitFor();
+  // A picture of a tall label must stay inside its own row too.
+  const fits = await page.evaluate(() => { const i = document.querySelector<HTMLImageElement>(".thumb img")!; i.style.aspectRatio = "7 / 10"; const [a, b] = [i.getBoundingClientRect(), i.parentElement!.getBoundingClientRect()]; return a.height <= b.height + 0.5 && a.width <= b.width + 0.5; });
+  expect(fits).toBe(true);
+  await page.evaluate(CAPTURE);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Save all 1 labels to a file" }).click();
+  const saved = (await (await page.waitForFunction("window.__saved")).jsonValue()) as { name: string; data: string };
+  await page.getByRole("button", { name: "Close" }).click();
+  const backup = JSON.parse(Buffer.from(saved.data, "base64").toString()) as { labels: Array<Record<string, unknown>> };
+  const other = { ...backup, labels: [...backup.labels, { ...backup.labels[0], id: "other" }] };
+  await page.getByTestId("label-file").setInputFiles({ name: saved.name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(other)) });
+  await page.getByText("1 label added, 1 already here.").waitFor();
+  expect(await page.locator(".label-row").count()).toBe(2);
+});
+
+it("undoes and redoes, by button and by keyboard", async () => {
+  const page = await open();
+  await make(page, /Hazelnut spread/);
+  const undo = page.getByRole("button", { name: "Undo" });
+  const name = page.locator(".blk-name");
+  expect(await undo.isDisabled()).toBe(true);
+  await page.getByRole("tab", { name: "Text" }).click();
+  await page.locator("[data-field=name] textarea").press("End");
+  await page.locator("[data-field=name] textarea").pressSequentially(" extra");
+  await page.getByLabel("The date on the pack").selectOption("useBy");
+  await page.getByText("Use by: see date on pack").first().waitFor();
+  await undo.click();
+  await page.locator(".blk-bestBefore", { hasText: "Best before" }).waitFor();
+  // A run of typing is one step.
+  await undo.click();
+  expect(await name.innerText()).toBe("Hazelnut spread with cocoa");
+  expect(await undo.isDisabled()).toBe(true);
+  await page.getByRole("button", { name: "Redo" }).click();
+  expect(await name.innerText()).toBe("Hazelnut spread with cocoa extra");
+  await page.keyboard.press("Control+z");
+  expect(await name.innerText()).toBe("Hazelnut spread with cocoa");
+  await page.keyboard.press("Control+Shift+z");
+  expect(await name.innerText()).toBe("Hazelnut spread with cocoa extra");
+});
+
+it("shows the saved products offline even after the login has expired", async () => {
+  const page = await open();
+  await make(page, /Hazelnut spread/);
+  await page.evaluate("navigator.serviceWorker.ready.then(() => true)");
+  await page.waitForFunction("navigator.serviceWorker.controller");
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem("4caster-auth")!) as { expires_at: number };
+    localStorage.setItem("4caster-auth", JSON.stringify({ ...s, expires_at: 1000 }));
+  });
+  await ctx.setOffline(true);
+  await page.goto(app.url);
+  const back = page.getByRole("button", { name: "‹ Labels" });
+  if (await back.isVisible()) await back.click();
+  await page.getByRole("button", { name: "New label" }).first().click();
+  await page.getByText("You are offline.").waitFor();
+  await page.getByRole("button", { name: /Dark chocolate/ }).waitFor();
+});
+
+it("lists more than a thousand products", async () => {
+  const before = env.state.rows;
+  env.state.rows = [...before, ...Array.from({ length: 1200 }, (_, i) => ({ ...structuredClone(before[1]!), id: `many-${i}`, name: `Bar number ${i}`, sku: `BAR-${i}` }))];
+  try {
+    const page = await open();
+    await signIn(page);
+    await page.getByRole("searchbox").fill("BAR-1199");
+    await page.getByRole("button", { name: /Bar number 1199|BAR-1199/ }).waitFor();
+  } finally {
+    env.state.rows = before;
+  }
+});
+
+it("keeps the field being typed in above an iPhone keyboard", async () => {
+  ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  // Chromium has no iOS keyboard, so this reports what iOS does: a shorter visible area, same page size.
+  await ctx.addInitScript(() => {
+    const vv = Object.assign(new EventTarget(), { height: 844, width: 390, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 });
+    Object.defineProperty(window, "visualViewport", { value: vv });
+    Object.assign(window, { __keyboard: (height: number, offsetTop: number) => { Object.assign(vv, { height: 844 - height, offsetTop }); vv.dispatchEvent(new Event("resize")); } });
+  });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (e) => problems.push(e.message));
+  await page.goto(app.url);
+  await make(page, /Hazelnut spread/);
+  await page.getByRole("tab", { name: "Text" }).click();
+  const field = page.locator("[data-field=operator] textarea");
+  await field.focus();
+  await page.evaluate("window.__keyboard(336, 40)");
+  await page.waitForSelector("html[data-keyboard]", { state: "attached" });
+  await page.waitForTimeout(100);
+  const box = (await field.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(40);
+  expect(box.y + box.height).toBeLessThanOrEqual(40 + 844 - 336);
+  expect((await page.getByTestId("canvas").boundingBox())!.height).toBeGreaterThan(80);
+  if (process.env.KEEP) await page.screenshot({ path: `${process.env.KEEP}/keyboard.png` });
+  // iOS sometimes leaves the reported height short after the keyboard closes.
+  await field.blur();
+  await page.waitForFunction(() => !document.documentElement.hasAttribute("data-keyboard"));
+});
+
 it("fits a phone: no sideways scrolling, finger-sized targets, and pinching moves only the label", async () => {
   const page = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const check = async (where: string) => {

@@ -9,7 +9,7 @@ const PX_PER_MM = 96 / 25.4;
  * text by 2-3% and shows in the PDF as uneven spaces. Enlarged, the rounding
  * is too small to matter, and every browser breaks lines in the same places.
  */
-const LAYOUT_SCALE = 8;
+const LAYOUT_SCALE = 16;
 
 /**
  * The light table: the label fits the space, and pinch, wheel, drag or double

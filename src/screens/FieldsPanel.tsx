@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { editKey, formatNumber, parseNumber, resetField, resolve, setField } from "../model/fields";
 import { STRINGS } from "../model/strings";
 import { MAX_TRIM_MM, MIN_TRIM_MM, relayout } from "../model/template";
-import { ALLERGENS, LOCALES, NUTRIENTS, type FieldKey, type FieldValues, type LabelDoc, type Locale, type NetUnit, type Nutrition } from "../model/types";
+import { ALLERGENS, LOCALES, NUTRIENTS, type DateKind, type FieldKey, type FieldValues, type LabelDoc, type Locale, type NetUnit, type Nutrition } from "../model/types";
 import { withNet } from "../rules/fixes";
 import { formatDay } from "../ui/dates";
 
@@ -42,8 +42,9 @@ export function FieldsPanel({ doc, change, focus }: { doc: LabelDoc; change: Cha
   useEffect(() => {
     if (!focus) return;
     const el = root.current?.querySelector<HTMLElement>(`[data-field="${focus.field}"]`);
-    el?.scrollIntoView({ block: "center", behavior: "smooth" });
-    el?.querySelector<HTMLElement>("textarea, input")?.focus({ preventScroll: true });
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.querySelector<HTMLElement>("textarea, input")?.focus({ preventScroll: true });
   }, [focus]);
 
   const wrap = (field: FieldKey, label: string, control: ReactNode, group = false) => {
@@ -103,7 +104,16 @@ export function FieldsPanel({ doc, change, focus }: { doc: LabelDoc; change: Cha
       <NutritionFields doc={doc} change={change} wrap={wrap} />
       <h3>Everything else</h3>
       {text("storage", "Storage", 3)}
-      {text("bestBefore", "Best before", 2)}
+      <div className="field">
+        <label className="field-tag"><span className="field-name">The date on the pack</span>
+          <select value={doc.date ?? "day"} onChange={(e) => change((d) => ({ ...resetField(d, "bestBefore"), date: e.target.value as DateKind }))}>
+            <option value="day">Best before, with the day</option>
+            <option value="month">Best before, month or year only</option>
+            <option value="useBy">Use by, for food that spoils quickly</option>
+          </select>
+        </label>
+      </div>
+      {text("bestBefore", "Words for the date", 2)}
       {text("lot", "Lot")}
       {text("origin", "Origin")}
       {text("operator", "Food business name and address", 3)}

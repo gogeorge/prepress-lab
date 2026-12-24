@@ -1,5 +1,6 @@
 import { exportPDF, type ArtboardHandle, type ExportPDFOptions, type Issue } from "@crasi/prepress";
 import { formatNet, resolve } from "../model/fields";
+import type { Backup } from "../data/store";
 import type { ExportRecord, LabelDoc } from "../model/types";
 
 export type ExportKind = ExportRecord["kind"];
@@ -61,6 +62,16 @@ export function download(file: File): void {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+
+/** Hands a file over the way the device prefers: the share sheet on a phone, a download elsewhere. Call it from a tap. */
+export async function send(file: File): Promise<void> {
+  if (canShare(file)) await share(file);
+  else download(file);
+}
+
+/** Every label in one file. "Add file" reads it back. */
+export const backupFile = (labels: LabelDoc[], now = new Date()) =>
+  new File([JSON.stringify({ backup: 1, at: now.toISOString(), labels } satisfies Backup)], `Studio labels ${now.toISOString().slice(0, 10)}.json`, { type: "application/json" });
 
 /** The label itself, to move it to another device or keep a copy. */
 export const labelFile = (doc: LabelDoc) => new File([JSON.stringify(doc, null, 1)], fileName(doc, "print").replace(/\.pdf$/, ".label.json"), { type: "application/json" });

@@ -1,5 +1,5 @@
 import { STRINGS } from "./strings";
-import { LOCALISED, type FieldKey, type FieldValues, type LabelDoc, type Locale } from "./types";
+import { LOCALISED, type FieldKey, type FieldValues, type LabelDoc, type Locale, type Nutrient } from "./types";
 
 /** Where a value came from, shown next to every field. */
 export interface Provenance {
@@ -66,7 +66,7 @@ function base(doc: LabelDoc, field: FieldKey): Resolved<FieldKey> {
     case "operator":
       return doc.company?.trim() ? { value: doc.company.trim(), from: "company" } : { value: undefined, from: "missing" };
     case "bestBefore":
-      return { value: s.bestBefore, from: "standard" };
+      return { value: { day: s.bestBefore, month: s.bestBeforeEnd, useBy: s.useBy }[doc.date ?? "day"], from: "standard" };
     case "lot":
       return { value: s.lot, from: "standard" };
     case "warnings":
@@ -106,6 +106,9 @@ export function parseNumber(text: string): number | undefined {
   if (!/^\d+(\.\d+)?$|^\.\d+$/.test(t)) return undefined;
   return Number(t);
 }
+
+/** Grams as printed: one decimal, two for salt under 1 g, as on choco-lab's labels. The stored value stays exact. */
+export const formatGrams = (nutrient: Nutrient, grams: number, locale: Locale) => `${formatNumber(grams, locale, nutrient === "salt" && grams < 1 ? 2 : 1)}\u00a0g`;
 
 export function formatNet(net: FieldValues["net"], locale: Locale): string {
   // No-break space, so the number and unit stay together.

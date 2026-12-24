@@ -1,11 +1,12 @@
 import type { ArtboardHandle, Issue } from "@crasi/prepress";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cachedProducts, configured, fetchProduct } from "../data/fourcaster";
-import { getLabel, saveLabel } from "../data/store";
+import { getLabel, saveLabel, savePreview } from "../data/store";
 import { labelTitle } from "../export/exportLabel";
 import { useFonts } from "../label/fonts";
 import { LabelArtboard } from "../label/LabelArtboard";
 import { LabelCanvas } from "../label/LabelCanvas";
+import { drawPreview } from "../label/preview";
 import { resolve } from "../model/fields";
 import { isOutdated } from "../model/product";
 import { relayout } from "../model/template";
@@ -13,13 +14,32 @@ import type { ExportRecord, LabelDoc, ProductSnapshot } from "../model/types";
 import { applyFix } from "../rules/fixes";
 import { formatDay } from "../ui/dates";
 import { groupIssues } from "../ui/issues";
+import { useHistory } from "../ui/useHistory";
+import { useKeyboard } from "../ui/useKeyboard";
 import { ExportSheet } from "./ExportSheet";
 import { FieldsPanel, fieldOfBlock } from "./FieldsPanel";
 import { IssuesPanel } from "./IssuesPanel";
 
 type Tab = "issues" | "text";
 
+/**
+ * The field a change was typed in, if it was typed. Focus alone does not tell:
+ * Safari leaves it in the text field when a button is tapped.
+ */
+function typedField(before: LabelDoc, after: LabelDoc): string | undefined {
+  if (!document.activeElement?.matches("input:not([type=checkbox]), textarea") || before.date !== after.date || before.locale !== after.locale) return undefined;
+  const changed = [...new Set([...Object.keys(before.edits), ...Object.keys(after.edits)])].filter((k) => before.edits[k] !== after.edits[k]);
+  return changed.length === 1 ? changed[0] : undefined;
+}
+
+const Arrow = ({ flip = false }: { flip?: boolean }) => (
+  <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={flip ? { transform: "scaleX(-1)" } : undefined}>
+    <path d="M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3" />
+  </svg>
+);
+
 export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
+  useKeyboard();
   const fonts = useFonts();
   const [doc, setDoc] = useState<LabelDoc | null>();
   const [issues, setIssues] = useState<Issue[]>();
@@ -35,7 +55,7 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
 
   useEffect(() => {
     let live = true;
-    void getLabel(id).then((d) => live && setDoc(d ?? null), () => live && setDoc(null));
+    void getLabel(id).then((d) => { if (live) { latest.current = d; setDoc(d ?? null); } }, () => live && setDoc(null));
     return () => { live = false; };
   }, [id]);
 
@@ -47,9 +67,35 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
     pending.current = undefined;
     saveLabel(d).then(() => setSaveError(false), () => { pending.current ??= d; setSaveError(true); });
   }, []);
+  /** The latest label, for handlers that run between renders. */
+  const latest = useRef<LabelDoc>(undefined);
+  const put = useCallback((d: LabelDoc) => { latest.current = d; setDoc(d); }, []);
+  const history = useHistory<LabelDoc>();
   const change = useCallback((next: (d: LabelDoc) => LabelDoc) => {
-    setDoc((d) => (d ? next(d) : d));
-  }, []);
+    const d = latest.current;
+    if (!d) return;
+    const n = next(d);
+    if (n === d) return;
+    history.record(d, typedField(d, n));
+    put(n);
+  }, [history.record, put]);
+  const step = useCallback((to: "past" | "future") => {
+    const d = latest.current;
+    const n = d && history.step(to, d);
+    // What was exported stays on record, whatever is undone.
+    if (d && n) put({ ...n, exports: d.exports, ...(d.checked ? { checked: d.checked } : {}), updatedAt: new Date().toISOString() });
+  }, [history.step, put]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "z") return;
+      // Text fields have their own undo, and a dialog is not the label.
+      if (document.activeElement?.matches("input, textarea") || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      step(e.shiftKey ? "future" : "past");
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [step]);
   const loaded = useRef<LabelDoc>(undefined);
   useEffect(() => {
     if (!doc) return;
@@ -67,13 +113,25 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
     return () => { document.removeEventListener("visibilitychange", away); window.removeEventListener("pagehide", flush); flush(); };
   }, [flush]);
 
+  const previewing = useRef<ReturnType<typeof setTimeout>>(undefined);
   const onIssues = useCallback((all: Issue[]) => {
     const found = groupIssues(all);
     setIssues(found);
     const errors = found.filter((i) => i.level === "error").length;
     const checked = { errors, warnings: found.length - errors };
-    setDoc((d) => (d && JSON.stringify(d.checked) !== JSON.stringify(checked) ? { ...d, checked } : d));
-  }, []);
+    const d = latest.current;
+    if (!d) return;
+    if (JSON.stringify(d.checked) !== JSON.stringify(checked)) put({ ...d, checked });
+    clearTimeout(previewing.current);
+    previewing.current = setTimeout(() => {
+      try {
+        const picture = artboard.current && latest.current && drawPreview(artboard.current, latest.current);
+        if (picture) void savePreview(d.id, picture).catch(() => undefined);
+      } catch {
+        // Only a thumbnail: the list falls back to an outline.
+      }
+    }, 300);
+  }, [put]);
 
   // Has the product changed since this label copied it?
   const productId = doc?.product.source === "4caster" ? doc.product.id : undefined;
@@ -120,19 +178,23 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
       <LabelCanvas widthMm={w + 2 * doc.size.bleed} heightMm={h + 2 * doc.size.bleed} onPick={pick}>
         {fonts && <LabelArtboard ref={artboard} doc={doc} selected={selected} onIssues={onIssues} />}
       </LabelCanvas>
-      <nav className="tabs" role="tablist" aria-label="Label">
-        <button type="button" role="tab" aria-selected={tab === "issues"} onClick={() => choose("issues")}>
-          Issues {issues && <span className={`count ${errors ? "error" : count ? "warn" : "ok"}`}>{count || "✓"}</span>}
-        </button>
-        <button type="button" role="tab" aria-selected={tab === "text"} onClick={() => choose("text")}>Text</button>
-      </nav>
+      <div className="tabs">
+        <div className="tablist" role="tablist" aria-label="Label">
+          <button type="button" role="tab" aria-selected={tab === "issues"} onClick={() => choose("issues")}>
+            Issues {issues && <span className={`count ${errors ? "error" : count ? "warn" : "ok"}`}>{count || "✓"}</span>}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "text"} onClick={() => choose("text")}>Text</button>
+        </div>
+        <button type="button" className="step" aria-label="Undo" title="Undo" disabled={!history.can.undo} onClick={() => step("past")}><Arrow /></button>
+        <button type="button" className="step" aria-label="Redo" title="Redo" disabled={!history.can.redo} onClick={() => step("future")}><Arrow flip /></button>
+      </div>
       <section className="side" role="tabpanel" aria-label={tab === "issues" ? "Issues" : "Text"}>
         {tab === "issues"
           ? <IssuesPanel issues={issues} selected={selected} onShow={(i) => pick(i.node.split(".")[0])} onFix={(i) => change((d) => applyFix(d, i))} />
           : <FieldsPanel doc={doc} change={change} focus={focus} />}
       </section>
       {exporting && issues && artboard.current && (
-        <ExportSheet doc={doc} issues={issues} artboard={artboard.current} onClose={() => setExporting(false)} onExported={(r: ExportRecord) => change((d) => ({ ...d, exports: [r, ...d.exports].slice(0, 50) }))} />
+        <ExportSheet doc={doc} issues={issues} artboard={artboard.current} onClose={() => setExporting(false)} onExported={(r: ExportRecord) => { const d = latest.current; if (d) put({ ...d, exports: [r, ...d.exports].slice(0, 50) }); }} />
       )}
     </div>
   );

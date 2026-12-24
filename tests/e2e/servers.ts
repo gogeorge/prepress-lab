@@ -29,7 +29,10 @@ export function mock4caster() {
         // Like row-level security: nothing without a signed-in person.
         if (req.headers.authorization !== `Bearer ${jwt}`) return json(200, []);
         const id = url.searchParams.get("id")?.replace("eq.", "");
-        return json(200, id ? state.rows.filter((r) => r.id === id) : state.rows);
+        const all = id ? state.rows.filter((r) => r.id === id) : state.rows;
+        const from = Number(url.searchParams.get("offset") ?? 0);
+        // Like the real one, never more than 1000 rows at a time.
+        return json(200, all.slice(from, from + Math.min(1000, Number(url.searchParams.get("limit") ?? 1000))));
       }
       return json(404, {});
     });

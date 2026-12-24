@@ -43,7 +43,10 @@ async function run<T>(store: "labels" | "kv", mode: IDBTransactionMode, op: (s: 
 export const listLabels = async (): Promise<LabelDoc[]> =>
   (await run<LabelDoc[]>("labels", "readonly", (s) => s.getAll())).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 export const getLabel = (id: string) => run<LabelDoc | undefined>("labels", "readonly", (s) => s.get(id));
-export const deleteLabel = (id: string) => run("labels", "readwrite", (s) => s.delete(id));
+export async function deleteLabel(id: string): Promise<void> {
+  await run("labels", "readwrite", (s) => s.delete(id));
+  await run("kv", "readwrite", (s) => s.delete(`preview:${id}`));
+}
 
 let askedToPersist = false;
 export async function saveLabel(doc: LabelDoc): Promise<void> {
@@ -69,18 +72,49 @@ export interface ProductCache {
   products: ProductSnapshot[];
 }
 
+/** A small picture of each label, for the list. Kept apart from the label so files stay small. */
+export const getPreview = (id: string) => getKv<string>(`preview:${id}`);
+export const savePreview = (id: string, dataUrl: string) => setKv(`preview:${id}`, dataUrl);
+
 /** Checks a label file before it is stored. Throws with a message for the user. */
-export function parseLabelFile(json: string): LabelDoc {
-  let d: Partial<LabelDoc>;
+export function parseLabelFile(json: string): LabelDoc[] {
+  let d: unknown;
   try {
-    d = JSON.parse(json) as Partial<LabelDoc>;
+    d = JSON.parse(json);
   } catch {
     throw new Error("This is not a label file.");
   }
+  const backup = (d as Backup | null)?.backup === 1 ? (d as Backup).labels : undefined;
+  return Array.isArray(backup) ? backup.map(checkLabel) : [checkLabel(d as Partial<LabelDoc>)];
+}
+
+export interface Backup {
+  backup: 1;
+  at: string;
+  labels: LabelDoc[];
+}
+
+function checkLabel(d: Partial<LabelDoc>): LabelDoc {
   const ok =
     d && typeof d === "object" && typeof d.id === "string" && Array.isArray(d.size?.trim) && d.size.trim.length === 2 && d.size.trim.every((n) => Number.isFinite(n) && n > 0) &&
     Array.isArray(d.panels) && d.panels.every((p) => Array.isArray(p?.blocks)) && !!d.product?.translations && !!d.edits && !!d.inks && ["en", "ro", "bg", "el"].includes(d.locale ?? "");
   if (d?.schema !== undefined && d.schema !== 1) throw new Error("This label was made with a newer version of the studio. Update the app, then try again.");
   if (!ok) throw new Error("This is not a label file.");
   return { ...(d as LabelDoc), exports: Array.isArray(d.exports) ? d.exports : [] };
+}
+
+/**
+ * Adds labels from a file. One that is already here, unchanged, is skipped; a
+ * different version is added as a copy, so nothing on the device is replaced.
+ */
+export async function addLabels(docs: LabelDoc[]): Promise<{ added: LabelDoc[]; skipped: number }> {
+  const added: LabelDoc[] = [];
+  for (const d of docs) {
+    const here = await getLabel(d.id);
+    if (here && docs.length > 1 && here.updatedAt === d.updatedAt) continue;
+    const doc = here ? { ...d, id: crypto.randomUUID() } : d;
+    await saveLabel(doc);
+    added.push(doc);
+  }
+  return { added, skipped: docs.length - added.length };
 }

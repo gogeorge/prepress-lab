@@ -29,11 +29,20 @@ export class SignedOutError extends Error {
   }
 }
 
+/**
+ * Who is signed in. An expired login is renewed over the network; failing to
+ * reach it is not the same as being signed out, so that throws instead.
+ */
 export async function signedInAs(): Promise<string | undefined> {
   if (!configured) return undefined;
-  const { data } = await (await supabase()).auth.getSession();
+  if (!navigator.onLine) throw new Error("You are offline.");
+  const { data, error } = await (await supabase()).auth.getSession();
+  if (error?.name === "AuthRetryableFetchError") throw new Error("4caster could not be reached.");
   return data.session?.user.email;
 }
+
+/** The database returns at most this many rows at a time. */
+const PAGE = 1000;
 
 export async function signIn(email: string, password: string): Promise<void> {
   const { error } = await (await supabase()).auth.signInWithPassword({ email: email.trim(), password });
@@ -50,9 +59,16 @@ export const cachedProducts = () => getKv<ProductCache>("products");
 /** Every product that is not archived, and keeps a copy for working offline. */
 export async function fetchProducts(): Promise<ProductCache> {
   if (!(await signedInAs())) throw new SignedOutError();
-  const { data, error } = await (await supabase()).from("products").select(COLUMNS).neq("status", "archived").order("name");
-  if (error) throw new Error(`4caster did not return its products: ${error.message}`);
-  const cache: ProductCache = { at: new Date().toISOString(), products: (data as unknown as ProductRow[]).map((r) => snapshotFrom(r)) };
+  const db = await supabase();
+  const rows: ProductRow[] = [];
+  for (let page: ProductRow[] | undefined; !page || page.length === PAGE; ) {
+    // "id" settles the order of equal names, so no product falls between two pages.
+    const { data, error } = await db.from("products").select(COLUMNS).neq("status", "archived").order("name").order("id").range(rows.length, rows.length + PAGE - 1);
+    if (error) throw new Error(`4caster did not return its products: ${error.message}`);
+    page = data as unknown as ProductRow[];
+    rows.push(...page);
+  }
+  const cache: ProductCache = { at: new Date().toISOString(), products: rows.map((r) => snapshotFrom(r)) };
   await setKv("products", cache);
   return cache;
 }

@@ -1,10 +1,12 @@
+import type { Issue } from "@crasi/prepress";
 import { describe, expect, it } from "vitest";
 import { parseLabelFile } from "../../src/data/store";
-import { formatNet, parseNumber, resetField, resolve, setField } from "../../src/model/fields";
+import { formatGrams, formatNet, parseNumber, resetField, resolve, setField } from "../../src/model/fields";
 import { isOutdated, snapshotFrom } from "../../src/model/product";
 import { STRINGS } from "../../src/model/strings";
 import { classicPanels, createLabel, netSizePt, SIZES } from "../../src/model/template";
 import { LOCALES, type LabelDoc, type Locale } from "../../src/model/types";
+import { className, E_NUMBERS } from "../../src/rules/additives";
 import { emphasise, findAllergens, stripMarks } from "../../src/rules/allergens";
 import { additives, allergens, findENumbers, listSyntax, nutrition, percentages, required, splitIngredients, sweeteners } from "../../src/rules/content";
 import { applyFix, withNet } from "../../src/rules/fixes";
@@ -178,10 +180,59 @@ describe("template", () => {
   });
 });
 
+describe("dates", () => {
+  it("uses the words the regulation gives for each kind of date", () => {
+    const words = (l: Locale) => (["day", "month", "useBy"] as const).map((date) => String(resolve({ ...label(0, l), date }, "bestBefore").value).split(":")[0]);
+    expect(LOCALES.map(words)).toEqual([
+      ["Best before", "Best before end", "Use by"],
+      ["A se consuma de preferință înainte de", "A se consuma de preferință înainte de sfârșitul", "Expiră la"],
+      [expect.any(String), expect.any(String), "Използвай преди"],
+      ["Ανάλωση κατά προτίμηση πριν από", "Ανάλωση κατά προτίμηση πριν από το τέλος", "Ανάλωση έως"],
+    ]);
+    expect(resolve(label(), "bestBefore").value).toBe(STRINGS.en.bestBefore);
+  });
+  it('asks for storage conditions after "use by"', () => {
+    const d = setField(label(), "storage", "");
+    const storage = (x: LabelDoc) => required(x).filter((f) => f.node === "storage").map((f) => f.level);
+    expect(storage({ ...d, date: "useBy" })).toContain("error");
+    expect(storage(d)).not.toContain("error");
+  });
+});
+
+describe("printed numbers", () => {
+  it("rounds to one decimal, and salt under 1 g to two", () => {
+    const g = (n: "fat" | "salt", v: number) => formatGrams(n, v, "ro").replace("\u00a0", " ");
+    expect([g("fat", 5.64), g("fat", 31), g("salt", 0.107), g("salt", 1.24)]).toEqual(["5,6 g", "31 g", "0,11 g", "1,2 g"]);
+  });
+});
+
+describe("additive functions", () => {
+  it("are written in the label's language, with a fix only where there is one function to choose", () => {
+    const d = withText("Zahăr, E322 (din soia), cacao E501", "ro");
+    const [lecithin, carbonate] = additives(d);
+    expect(lecithin!.message).toContain('"emulsifiant: E322"');
+    const fixed = applyFix(d, { rule: "food.additives", level: "warn", node: "ingredients", message: "", fix: lecithin!.fix! } as Issue);
+    expect(resolve(fixed, "ingredients").value).toBe("Zahăr, emulsifiant: E322 (din soia), cacao E501");
+    expect(additives(fixed).map((f) => f.message)).toEqual([expect.stringContaining("E501")]);
+    expect(carbonate!.fix).toBeUndefined();
+  });
+  it("are recognised when written with their official names", () => {
+    for (const l of ["ro", "bg", "el"] as const)
+      for (const [code, classes] of Object.entries(E_NUMBERS)) {
+        const name = className(classes[0]!, l);
+        expect(additives(withText(`x, ${name}: ${code}`, l)), `${l} ${name}: ${code}`).toEqual([]);
+      }
+  });
+});
+
 describe("label files", () => {
   it("come back as they were, and anything else is refused", () => {
     const d = label();
-    expect(parseLabelFile(JSON.stringify(d))).toEqual(d);
+    expect(parseLabelFile(JSON.stringify(d))).toEqual([d]);
+    const two = [d, { ...d, id: "u" }];
+    expect(parseLabelFile(JSON.stringify({ backup: 1, at: "2026-12-01T00:00:00Z", labels: two }))).toEqual(two);
+    // One bad label refuses the whole file, before anything is stored.
+    expect(() => parseLabelFile(JSON.stringify({ backup: 1, labels: [d, {}] }))).toThrow("not a label file");
     for (const bad of ["", "[]", "null", "{}", JSON.stringify({ ...d, panels: 1 }), JSON.stringify({ ...d, locale: "xx" })]) expect(() => parseLabelFile(bad)).toThrow("not a label file");
     expect(() => parseLabelFile(JSON.stringify({ ...d, schema: 2 }))).toThrow("newer version");
   });
