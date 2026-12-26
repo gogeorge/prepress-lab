@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getDrawing, saveDrawing, savePreview, type Drawing, type DrawingPages } from "../data/store";
-import { build, gradientEnds, gradientMatrix, gradientOver, swap, takeLook } from "../draw/actions";
+import { build, gradientEnds, gradientMatrix, gradientOver, spread, swap, takeLook } from "../draw/actions";
 import { ChecksPanel } from "../draw/ChecksPanel";
 import { inkCss, rgbToCmyk } from "../draw/colour";
 import { IconButton } from "../draw/controls";
@@ -10,8 +10,8 @@ import { checkPage, isShape, toCmyk, type Check } from "../draw/edits";
 import { Engine } from "../draw/engine";
 import { readPicture, sizeOf } from "../draw/files";
 import {
-  at as atM, BLACK, boundsOf, boxCentre, mapSegs, setFill, duplicate, group, inverse, LOOK, mapIn, move, mul, newId, newPath, reorder, scaleAbout, transform, transformIn, ungroup, viewMatrix, fillOf, strokeOf,
-  type ImageObj, type Mat, type Obj, type PageModel, type Paint, type PathObj, type Pt, type Seg, type TextObj,
+  at as atM, BLACK, bounds, boundsOf, segsBox, boxCentre, mapSegs, setFill, duplicate, group, inverse, LOOK, mapIn, move, mul, newId, newPath, reorder, scaleAbout, transform, transformIn, ungroup, viewMatrix, fillOf, strokeOf,
+  type Box, type ImageObj, type Mat, type Obj, type PageModel, type Paint, type PathObj, type Pt, type Seg, type TextObj,
 } from "../draw/model";
 import { type ArrangeState } from "../draw/Arrange";
 import { type Rule } from "../draw/measure";
@@ -77,7 +77,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const fontFile = useRef<HTMLInputElement>(null);
   const replacing = useRef<string>(undefined);
   /** What new shapes and texts are drawn with: the last colours chosen. */
-  const style = useRef<{ fill: Paint | undefined; stroke: Paint | undefined; w: number }>({ fill: { cs: "cmyk", v: [0, 0, 0, 0.2] }, stroke: undefined, w: 1 });
+  const style = useRef<{ fill: Paint | undefined; stroke: Paint | undefined; w: number; box?: Box }>({ fill: { cs: "cmyk", v: [0, 0, 0, 0.2] }, stroke: undefined, w: 1 });
   /** The brush has a colour of its own, so that it does not start out light grey. */
   const ink = useRef<Paint>({ cs: "cmyk", v: [0, 0, 0, 1] });
   const lastCopy = useRef<{ ids: string; t: Mat }>(undefined);
@@ -192,12 +192,14 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   useEffect(() => {
     const o = page?.objects.find((x) => sel.has(x.id));
     if (o?.kind !== "path") return;
-    if (o.name === "Brush stroke") ink.current = fillOf(o) ?? ink.current;
-    else style.current = { fill: fillOf(o), stroke: strokeOf(o), w: o.look.w };
+    if (o.name === "Brush stroke") { const f = fillOf(o); if (f && f.cs !== "gradient" && f.cs !== "pattern") ink.current = f; }
+    else style.current = { fill: fillOf(o), stroke: strokeOf(o), w: o.look.w, box: bounds(o) };
   }, [page, sel]);
 
   const drawn = useCallback((segs: Seg[], kind: ShapeKind | "pen") => {
-    const { fill, stroke, w } = style.current;
+    const { w, box } = style.current;
+    const own = segsBox(segs);
+    const [fill, stroke] = [style.current.fill, style.current.stroke].map((p) => (box ? spread(p, box, own) : p));
     const closed = segs.at(-1)?.op === "Z";
     const line = kind === "line" || kind === "spiral" || !closed;
     const o = newPath(segs, { fill: fill ?? BLACK, stroke: stroke ?? { cs: "cmyk", v: [0, 0, 0, 1] }, w }, { fill: !line && !!fill, stroke: line || !!stroke || !fill });
@@ -258,7 +260,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
     if (plain && !rgb) return;
     const c: Paint | undefined = plain ? { cs: "cmyk", v: rgbToCmyk([...rgb!]).map((v) => Math.round(v * 100) / 100) } : undefined;
     if (sel.size) return change(mapIn(pg, sel, (x) => (c ? setFill(x, c) : x.id === o!.id ? x : takeLook(o!, x))));
-    if (c) { style.current = { ...style.current, fill: c }; ink.current = c; } else { style.current = { fill: fillOf(o!), stroke: strokeOf(o!), w: o!.kind === "path" ? o!.look.w : style.current.w }; ink.current = fillOf(o!) ?? strokeOf(o!) ?? ink.current; }
+    if (c) { style.current = { ...style.current, fill: c }; ink.current = c; } else { style.current = { fill: fillOf(o!), stroke: strokeOf(o!), w: o!.kind === "path" ? o!.look.w : style.current.w, box: bounds(o!) }; { const f = [fillOf(o!), strokeOf(o!)].find((p) => p && p.cs !== "gradient" && p.cs !== "pattern"); if (f) ink.current = f; } }
     setPicked((n) => n + 1);
   }, [change, sel]);
   const [picked, setPicked] = useState(0);

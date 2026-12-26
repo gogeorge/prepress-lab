@@ -133,8 +133,13 @@ it("fills with gradients that stay gradients in the PDF", async () => {
   await expect.poll(() => page.locator("[data-gradient]").count()).toBe(2);
   await drag(page, await at(20, 12), await at(50, 38));
   await shot(page, "gradient");
+  // The next shape has the same gradient, spread over itself.
+  await press(page, "m");
+  await drag(page, await at(10, 50), await at(60, 80));
   await press(page, "v");
   const { model, engine } = await exportPdf(page);
+  const next = engine.gradientOf(shapesOf(model)[1]!.look.fill)!;
+  expect(pt(model.trim[3] - next.pm![5])).toBeCloseTo(52, 0);
   expect(shapesOf(model)[0]!.look.fill.cs).toBe("pattern");
   // Read back from the file it is a gradient that can be edited.
   const g = engine.gradientOf(shapesOf(engine.readPage(0))[0]!.look.fill)!;

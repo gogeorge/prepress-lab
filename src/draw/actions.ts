@@ -228,13 +228,15 @@ export function gradientEnds(page: PageModel, p: Paint): { a: Pt; b: Pt } {
   const t = mul(p.pm ?? I, viewMatrix(page));
   return { a: { x: t[4], y: t[5] }, b: { x: t[0] + t[4], y: t[1] + t[5] } };
 }
+/** A gradient or pattern spreads over a new shape as it did over the old one. */
+export function spread(p: Paint | undefined, a: Box, b: Box): Paint | undefined {
+  if (!p || (p.cs !== "gradient" && p.cs !== "pattern")) return p;
+  const [sx, sy] = [(b[2] - b[0]) / (a[2] - a[0] || 1) || 1, (b[3] - b[1]) / (a[3] - a[1] || 1) || 1];
+  return { ...p, pm: mul(p.pm ?? I, [sx, 0, 0, sy, b[0] - a[0] * sx, b[1] - a[1] * sy]) };
+}
 /** The stroke, corners and effects of one object, for another. */
 export function takeLook(from: Obj, to: Obj): Obj {
-  // A gradient spreads over the new shape as it did over the old one.
-  const [a, b] = [bounds(from), bounds(to)];
-  const [sx, sy] = [(b[2] - b[0]) / (a[2] - a[0] || 1) || 1, (b[3] - b[1]) / (a[3] - a[1] || 1) || 1];
-  const fit: Mat = [sx, 0, 0, sy, b[0] - a[0] * sx, b[1] - a[1] * sy];
-  const over = (p: Paint | undefined): Paint | undefined => (p && (p.cs === "gradient" || p.cs === "pattern") ? { ...p, pm: mul(p.pm ?? I, fit) } : p);
+  const over = (p: Paint | undefined) => spread(p, bounds(from), bounds(to));
   let o = setStroke(setFill(to, over(fillOf(from))), over(strokeOf(from)));
   const { w, cap, join, miter, dash, phase, alpha, blend, overprint } = from.look;
   const k = from.kind === "path" && o.kind === "path" ? meanScale(from.m) / (meanScale(o.m) || 1) : 1;
