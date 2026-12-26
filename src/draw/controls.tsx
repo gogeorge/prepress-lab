@@ -110,6 +110,12 @@ const P: Record<string, ReactNode> = {
   gapx: <><path d="M4 5h4v14H4zM16 5h4v14h-4z" /><path d="M8 12h8M10 10l-2 2 2 2M14 10l2 2-2 2" /></>,
   gapy: <><path d="M5 4h14v4H5zM5 16h14v4H5z" /><path d="M12 8v8M10 10l2-2 2 2M10 14l2 2 2-2" /></>,
   bin: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" />,
+  straight: <><path d="M4 20 20 4" /><path d="M4 12v8h8" /></>,
+  copy: <><rect x="8" y="8" width="12" height="12" rx="1.5" /><path d="M16 8V4H4v12h4" /></>,
+  paste: <><path d="M8 5H5v15h14V5h-3" /><rect x="8" y="3" width="8" height="4" /><path d="M9 12h6M9 16h4" /></>,
+  twin: <><rect x="8" y="8" width="12" height="12" rx="1.5" /><path d="M16 8V4H4v12h4M14 11v6M11 14h6" /></>,
+  group: <><rect x="3.5" y="3.5" width="17" height="17" strokeDasharray="3 2.5" /><rect x="7" y="7" width="6" height="6" /><circle cx="15" cy="15" r="2.5" /></>,
+  done: <path d="m5 12.500 4.500 4.500L19 7" />,
   flipx: <path d="M12 3v18M9 7v10H3zM15 7v10h6z" />,
   flipy: <path d="M3 12h18M7 9h10V3zM7 15h10v6z" />,
 };

@@ -45,6 +45,10 @@ interface Props {
   studio: Studio;
   onTrial: (p: PageModel | undefined) => void;
   onTool: (t: "gradient") => void;
+  onCopy: () => void;
+  /** Missing while nothing was copied. */
+  onPaste: (() => void) | undefined;
+  onNudge: () => void;
 }
 const BLENDS = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn", "HardLight", "SoftLight", "Difference", "Exclusion", "Hue", "Saturation", "Color", "Luminosity"];
 const same = <T,>(list: readonly T[], eq: (a: T, b: T) => boolean = Object.is): { v: T | undefined; mixed: boolean } => ({ v: list[0], mixed: list.some((x) => !eq(x, list[0]!)) });
@@ -167,6 +171,9 @@ function Chosen(props: Props & { on: Obj[] }) {
         {grouped && <button type="button" className="chip" onClick={() => apply({ page: ungroup(page, sel, depth) })}>Ungroup</button>}
         <button type="button" className="chip" onClick={() => { const c = duplicate(page, sel, mul(mul(S, move(8, 8)), inverse(S))); apply({ page: c.page, ids: c.ids }); }}>Duplicate</button>
         <button type="button" className="chip" onClick={() => apply({ page: { ...page, objects: page.objects.filter((o) => !sel.has(o.id)) }, ids: [] })}>Delete</button>
+        <button type="button" className="chip" onClick={props.onCopy}>Copy</button>
+        {props.onPaste && <button type="button" className="chip" onClick={props.onPaste}>Paste</button>}
+        <button type="button" className="chip touch-only" onClick={props.onNudge}>Nudge</button>
         {single && (fillOf(single) ?? strokeOf(single)) && <button type="button" className="chip" onClick={() => { const f = fillOf(single) ?? strokeOf(single); select(page.objects.filter((o) => !o.hidden && !o.locked && samePaint(fillOf(o) ?? strokeOf(o), f)).map((o) => o.id)); }}>Select same colour</button>}
         {on.length > 1 && on.at(-1)?.kind === "path" && <button type="button" className="chip" title="The topmost shape cuts off the rest" onClick={() => { const m = makeMask(page, sel, depth); if (m) apply(m); }}>Use top shape as mask</button>}
         {on.some((o) => o.clips.length) && <button type="button" className="chip" onClick={() => apply({ page: removeMask(page, sel) })}>Remove mask</button>}

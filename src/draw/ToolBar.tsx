@@ -43,7 +43,7 @@ export function ToolButtons({ tool, last, onTool }: { tool: Tool; last: Readonly
 }
 
 /** What belongs to the tool in use: the others on its button, how it is set, and how it works. */
-export function ToolSettings({ tool, o, onOptions, onTool, children, short }: { tool: Tool; o: ToolOptions; onOptions: (n: Partial<ToolOptions>) => void; onTool: (t: Tool) => void; children?: ReactNode; short: boolean }) {
+export function ToolSettings({ tool, o, onOptions, onTool, children, short, straight, onStraight }: { tool: Tool; o: ToolOptions; onOptions: (n: Partial<ToolOptions>) => void; onTool: (t: Tool) => void; children?: ReactNode; short: boolean; /** Shift, for fingers; missing where it means nothing. */ straight: boolean | undefined; onStraight: (s: boolean) => void }) {
   const kin = GROUPS[groupOf(tool)]!;
   const whole = (label: string, k: "sides" | "points", min: number) => <NumField label={label} name={label} digits={0} min={min} max={60} value={o[k]} onSet={(v) => onOptions({ [k]: Math.round(v) })} />;
   const set =
@@ -59,7 +59,8 @@ export function ToolSettings({ tool, o, onOptions, onTool, children, short }: { 
   const { help } = TOOLS[tool];
   return <>
     {kin.length > 1 && <span className="kin" role="group" aria-label="More tools">{kin.map((t) => <button key={t} type="button" className="icon" aria-pressed={t === tool} aria-label={`Use: ${TOOLS[t].name}`} title={TOOLS[t].name} onClick={() => onTool(t)}><Icon name={t} /></button>)}</span>}
+    {straight !== undefined && <button type="button" className="chip touch-only" aria-pressed={straight} onClick={() => onStraight(!straight)}>{tool === "rect" || tool === "round" || tool === "ellipse" ? "Equal sides" : "Straight"}</button>}
     {set && !short && <span className="tool-set">{set}</span>}
-    {children ?? (help && !short && <span className="tip">{help}</span>)}
+    {children ?? (help && !short && <span className="tip"><strong className="touch-only">{TOOLS[tool].name}. </strong>{help}</span>)}
   </>;
 }

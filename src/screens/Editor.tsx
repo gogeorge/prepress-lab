@@ -16,6 +16,7 @@ import { formatDay } from "../ui/dates";
 import { groupIssues } from "../ui/issues";
 import { useHistory } from "../ui/useHistory";
 import { useKeyboard } from "../ui/useKeyboard";
+import { useSheet } from "../ui/useSheet";
 import { ExportSheet } from "./ExportSheet";
 import { FieldsPanel, fieldOfBlock } from "./FieldsPanel";
 import { IssuesPanel } from "./IssuesPanel";
@@ -48,6 +49,7 @@ export function Editor({ id, onBack, onDraw }: { id: string; onBack: () => void;
   const [tab, setTab] = useState<Tab>("issues");
   /** On a phone the panel is a sheet over the label; on a wider screen it is always there. */
   const [open, setOpen] = useState(true);
+  const sheet = useSheet(open, setOpen);
   const [exporting, setExporting] = useState(false);
   const [newer, setNewer] = useState<ProductSnapshot>();
   const [saveError, setSaveError] = useState(false);
@@ -162,7 +164,7 @@ export function Editor({ id, onBack, onDraw }: { id: string; onBack: () => void;
   const choose = (t: Tab) => { if (tab === t && open) setOpen(false); else { setTab(t); setOpen(true); } };
 
   return (
-    <div className={`editor${open ? " open" : ""}`}>
+    <div className={`editor${open ? " open" : ""}`} style={sheet.style}>
       <header className="bar">
         <button type="button" className="btn quiet back" onClick={() => { flush(); onBack(); }}>‹ Labels</button>
         <h1 title={labelTitle(doc)}>{labelTitle(doc)}</h1>
@@ -178,7 +180,8 @@ export function Editor({ id, onBack, onDraw }: { id: string; onBack: () => void;
       <LabelCanvas widthMm={w + 2 * doc.size.bleed} heightMm={h + 2 * doc.size.bleed} onPick={pick}>
         {fonts && <LabelArtboard ref={artboard} doc={doc} selected={selected} onIssues={onIssues} />}
       </LabelCanvas>
-      <div className="tabs">
+      <div className="tabs" {...sheet.row}>
+        <span className="grip" aria-hidden="true" />
         <div className="tablist" role="tablist" aria-label="Label">
           <button type="button" role="tab" aria-selected={tab === "issues"} onClick={() => choose("issues")}>
             Issues {issues && <span className={`count ${errors ? "error" : count ? "warn" : "ok"}`}>{count || "✓"}</span>}

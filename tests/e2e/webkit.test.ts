@@ -177,4 +177,46 @@ describe.skipIf(!existsSync(DRIVER))("Safari's engine", () => {
     expect(got.alert).toBe("");
     expect(got.letters).toBeGreaterThan(4);
   });
+
+  it("follows fingers: a magnifier, and undo with two", async () => {
+    const pdf = readFileSync("tests/pdf/artwork.pdf").toString("base64");
+    const got = (await run(`
+      const wait = async (f) => { for (let i = 0; i < 400; i++) { const v = f(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); } throw new Error("Timed out: " + f + document.querySelector("[role=alert]")?.textContent); };
+      const byName = (n) => [...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === n && !b.disabled);
+      // Made-up pointers cannot be captured.
+      Element.prototype.setPointerCapture = () => {};
+      const send = (el, type, x, y, id = 1) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", pointerId: id, isPrimary: id === 1, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1 }));
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+      location.hash = "/";
+      const input = await wait(() => document.querySelector("[data-testid=pdf-file]"));
+      const dt = new DataTransfer();
+      dt.items.add(new File([Uint8Array.from(atob("${pdf}"), (c) => c.charCodeAt(0))], "c.pdf", { type: "application/pdf" }));
+      input.files = dt.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await wait(() => document.querySelector(".draw-layer canvas"));
+      await pause(300);
+      byName("Rectangle").click();
+      const area = await wait(() => document.querySelector("[data-testid=draw-canvas]"));
+      const t = document.querySelector(".mark-trim").getBoundingClientRect();
+      const [x, y] = [t.left + t.width * 0.2, t.top + t.height * 0.3];
+      send(area, "pointerdown", x, y);
+      for (let i = 1; i <= 5; i++) { send(area, "pointermove", x + i * 12, y + i * 10); await pause(20); }
+      const glass = await wait(() => document.querySelector(".loupe-glass canvas"));
+      await pause(100);
+      const seen = [...glass.getContext("2d").getImageData(glass.width / 2 + 5, glass.height / 2 + 5, 1, 1).data];
+      const marks = document.querySelector(".loupe-glass use").getBoundingClientRect().width;
+      const note = document.querySelector(".loupe .hud").textContent;
+      send(area, "pointerup", x + 60, y + 50);
+      await wait(() => byName("Undo"));
+      await pause(100);
+      send(area, "pointerdown", x, y, 1); send(area, "pointerdown", x + 60, y, 2);
+      send(area, "pointerup", x, y, 1); send(area, "pointerup", x + 60, y, 2);
+      await wait(() => document.querySelector(".said").textContent === "Undone");
+      return { seen, marks, note, undo: !!byName("Undo"), glass: !!document.querySelector(".loupe") };
+    `)) as { seen: number[]; marks: number; note: string; undo: boolean; glass: boolean };
+    expect(got.seen[3]).toBe(255);
+    expect(got.marks).toBeGreaterThan(100);
+    expect(got.note).toMatch(/×.*mm/);
+    expect(got).toMatchObject({ undo: false, glass: false });
+  });
 });

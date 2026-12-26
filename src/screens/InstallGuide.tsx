@@ -1,8 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { getKv, setKv } from "../data/store";
 
 /** `standalone` exists only in Safari on iPhone and iPad; it is true once opened from the Home Screen. */
 const inIosSafari = () => (navigator as Navigator & { standalone?: boolean }).standalone === false;
+
+/** Chrome on Android and on computers offers this once, often before the first screen is drawn. */
+interface InstallPrompt extends Event { prompt: () => Promise<unknown> }
+let offer: InstallPrompt | undefined;
+const listeners = new Set<() => void>();
+const changed = (o: InstallPrompt | undefined) => { offer = o; listeners.forEach((f) => f()); };
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); changed(e as InstallPrompt); });
+window.addEventListener("appinstalled", () => changed(undefined));
+/** Installs the studio like an app, where the browser can do that by itself. */
+export function useInstall(): (() => void) | undefined {
+  const o = useSyncExternalStore((f) => { listeners.add(f); return () => { listeners.delete(f); }; }, () => offer);
+  return o && (() => { changed(undefined); void o.prompt().catch(() => undefined); });
+}
 
 export function useInstallGuide() {
   const [show, setShow] = useState(false);

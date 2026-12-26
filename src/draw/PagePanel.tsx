@@ -13,8 +13,8 @@ const Check = ({ label, on, onSet }: { label: string; on: boolean; onSet: (v: bo
 );
 
 /** Shown while nothing is chosen: the page and everything that helps to place things on it. */
-export function PagePanel({ page, engine, prefs, onPrefs, guide, onGuide, onPage }: {
-  page: PageModel; engine: Engine; prefs: Prefs; onPrefs: (p: Partial<Prefs>) => void; guide: string | undefined; onGuide: (id: string | undefined) => void; onPage: (p: PageModel) => void;
+export function PagePanel({ page, engine, prefs, onPrefs, guide, onGuide, onPage, onPaste }: {
+  page: PageModel; engine: Engine; prefs: Prefs; onPrefs: (p: Partial<Prefs>) => void; guide: string | undefined; onGuide: (id: string | undefined) => void; onPage: (p: PageModel) => void; onPaste: (() => void) | undefined;
 }) {
   const trim = seenBox(page);
   const [w, h] = [trim[2] - trim[0], trim[3] - trim[1]];
@@ -44,7 +44,8 @@ export function PagePanel({ page, engine, prefs, onPrefs, guide, onGuide, onPage
   const moved = !!page.zero && (Math.abs(page.zero.x) > 0.001 || Math.abs(page.zero.y) > 0.001);
   return (
     <div className="fields props">
-      <p className="hint">Tap something in the drawing to change it. Double-tap text to edit it, or a group to go inside.</p>
+      <p className="hint">Tap something in the drawing to change it. Double-tap text to edit it, or a group to go inside.<span className="touch-only"> Pinch to zoom. Tap with two fingers to undo, with three to redo.</span></p>
+      {onPaste && <div className="chips"><button type="button" className="chip" onClick={onPaste}>Paste</button></div>}
       <h3>Page</h3>
       <div className="grid three">
         <LengthField label="Width" name="Finished width" value={w} min={3 * PT_PER_MM} max={3000 * PT_PER_MM} onSet={(v) => onPage(resizePage(page, v, h, bleed))} />
@@ -59,7 +60,7 @@ export function PagePanel({ page, engine, prefs, onPrefs, guide, onGuide, onPage
       <h3 id="measurements">Measurements</h3>
       <div className="grid">
         <label><span className="cell-name">Units</span><select value={prefs.unit} onChange={(e) => onPrefs({ unit: e.target.value as Unit })}>{(Object.keys(UNITS) as Unit[]).map((u) => <option key={u} value={u}>{UNITS[u].name} ({u})</option>)}</select></label>
-        <LengthField label="Arrow keys move by" name="Arrow keys move by" value={prefs.nudge} min={0.01} onSet={(v) => onPrefs({ nudge: v })} />
+        <LengthField label="Nudge by" name="Arrow keys move by" value={prefs.nudge} min={0.01} onSet={(v) => onPrefs({ nudge: v })} />
       </div>
       <p className="hint">Any field takes other units and sums too: 1/2 in, 30 mm + 2, 120/3, 50%.</p>
       <Check label="Rulers" on={prefs.rulers} onSet={(v) => onPrefs({ rulers: v })} />

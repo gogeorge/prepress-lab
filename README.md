@@ -43,7 +43,8 @@ Safari's engine is tested on Linux, which is close to an iPhone but not the same
 3. Turn on airplane mode, close the app fully, open it again. The label should be there.
 4. Tap a field near the bottom of **Text**: the keyboard must not cover it. Then export **For the printer**, tap **Share**, and send it to yourself.
 5. Open the PDF on a computer. The trim box must be the exact label size, and the text must break in the same places as on a computer.
-6. Print at 100% and measure. Scan the barcode.
+6. Open a PDF as a drawing. Tap something, nudge it, undo with two fingers. Draw a line and check that the magnifier follows your finger. Type in a text: the words must stay in view above the keyboard.
+7. Print at 100% and measure. Scan the barcode.
 
 If step 4 or 5 fails, exports have to move to a server. The app already allows that: `enableAutomation()` lets `@crasi/prepress/node` drive it.
 
@@ -72,6 +73,7 @@ The editor (`src/draw/`) takes a PDF apart into objects and writes them back, so
 | `glyphs.ts`, `raster.ts`, `trace.ts` | Text into outlines; soft shadows and PNG files; pictures into shapes |
 | `actions.ts`, `More.tsx`, `ToolBar.tsx` | What the panels and tool settings do |
 | `units.ts`, `measure.ts`, `layout.ts` | Units and sums in fields; tape and protractor; margins, guides, snapping, lining up |
+| `TouchBar.tsx`, `src/ui/useSheet.ts` | What stands in for a keyboard on a phone, and the panel that is dragged |
 | `DrawCanvas.tsx`, `src/screens/Draw.tsx` | Tools, touch, snapping, history, saving |
 
 What it does: select, move, scale, turn and mirror; edit points; pen, shapes, lines and text; fills, strokes, opacity, blending and overprint; CMYK and spot colours; unite, subtract, intersect and exclude; masks, groups, order, lock and hide; align, distribute and snap; place JPEG, PNG, SVG and PDF; add fonts; pages and page size; print checks.
@@ -94,6 +96,15 @@ Measuring and placing:
 - **Margins, columns and rows**, a grid (`'`), and guides (`;`) with exact positions. Things snap to them; Alt lets go. **Checks** lists what reaches into the margins.
 - **Measure** (D) and **Protractor** (G): the ends stick to corners, edges and guides. Type a length or angle to change what is chosen, scale the whole page to a known length, or draw the measurement into the artwork.
 - **Lining up**: with the label, the margins, each other or the one chosen last; as one or one by one; by the box or by what is visible; exact spaces; distances to each edge. Hold Alt and point at something to see the space to it.
+
+On a phone or tablet:
+
+- **The tools are at the bottom**, by your thumb. On a phone on its side, and on a tablet, they are beside the drawing.
+- **Tap something and a bar appears** with its colour, Nudge, Duplicate, Delete, Group, Copy, Paste and order. Where the panel is beside the drawing, these are in the panel.
+- **Fingers**: pinch to zoom, drag to look around, tap twice for a closer look or the whole page. Tap with two fingers to undo, with three to redo.
+- **A magnifier** shows what is under your finger while you place points, shapes, guides and measurements.
+- **Nudge** has the arrow keys; hold one to go on. **Straight** or **Equal sides** does what Shift does.
+- **Drag the panel** by its top edge: low, half, tall, or shut. While you type, the drawing shows the words you are changing.
 
 Worth knowing:
 

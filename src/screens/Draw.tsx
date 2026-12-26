@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getDrawing, saveDrawing, savePreview, type Drawing, type DrawingPages } from "../data/store";
 import { build, gradientEnds, gradientMatrix, gradientOver, spread, swap, takeLook } from "../draw/actions";
 import { ChecksPanel } from "../draw/ChecksPanel";
-import { inkCss, rgbToCmyk } from "../draw/colour";
+import { inkCss, paintCss, rgbToCmyk } from "../draw/colour";
 import { IconButton } from "../draw/controls";
 import { DrawCanvas, type CanvasHandle, type FreeTool, type HandPoint, type Tool } from "../draw/DrawCanvas";
 import { DrawExport } from "../draw/DrawExport";
@@ -28,9 +28,11 @@ import { groupOf, TOOLS, ToolButtons, ToolSettings } from "../draw/ToolBar";
 import { loadPrefs, PREFS, savePrefs, type Prefs } from "../draw/prefs";
 import { Properties, type Edit, type Pin } from "../draw/Properties";
 import { paragraphAround, setFont, textRun } from "../draw/text";
-import { UnitContext } from "../draw/units";
+import { NudgeBar, QuickBar, type Action } from "../draw/TouchBar";
+import { say, UnitContext } from "../draw/units";
 import { useHistory } from "../ui/useHistory";
 import { useKeyboard } from "../ui/useKeyboard";
+import { useSheet } from "../ui/useSheet";
 
 type Tab = "props" | "objects" | "checks";
 interface Loaded { drawing: Drawing; engine: Engine }
@@ -50,7 +52,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const [tool, setToolState] = useState<Tool>("select");
   /** The tool used last on each button that holds several. */
   const [lastTool, setLastTool] = useState<Readonly<Record<number, Tool>>>({});
-  const setTool = useCallback((t: Tool) => { setToolState(t); setLastTool((l) => ({ ...l, [groupOf(t)]: t })); }, []);
+  const setTool = useCallback((t: Tool) => { setToolState(t); setStraight(false); setLastTool((l) => ({ ...l, [groupOf(t)]: t })); }, []);
   /** A page that is only being tried. It counts as long as the page it was made from is the current one. */
   const [trial, setTrial] = useState<{ of: PageModel; page: PageModel }>();
   const trying = useRef(false);
@@ -58,10 +60,18 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const [inside, setInside] = useState<readonly string[]>([]);
   const [node, setNode] = useState<number>();
   const [several, setSeveral] = useState(false);
+  /** Shift, for fingers. It lasts until another tool is taken. */
+  const [straight, setStraight] = useState(false);
+  const [nudging, setNudging] = useState(false);
+  const [bigStep, setBigStep] = useState(false);
+  /** A word about something that leaves no other trace. */
+  const [said, setSaid] = useState<{ text: string }>();
+  useEffect(() => { if (!said) return; const t = setTimeout(() => setSaid(undefined), 1400); return () => clearTimeout(t); }, [said]);
   const [keepShape, setKeepShape] = useState(true);
   const [typing, setTyping] = useState(0);
   const [tab, setTab] = useState<Tab>("props");
   const [open, setOpen] = useState(() => matchMedia("(min-width: 820px)").matches);
+  const sheet = useSheet(open, setOpen);
   const [exporting, setExporting] = useState(false);
   const [penPoints, setPenPoints] = useState(0);
   const [checks, setChecks] = useState<Check[]>();
@@ -153,12 +163,13 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const step = useCallback((to: "past" | "future") => {
     const d = latest.current;
     const n = d && history.step(to, d);
-    if (!n) return;
+    if (!n) return false;
     put(n);
     const here = new Set(n.pages[n.at]?.objects.filter((o) => !o.hidden).map((o) => o.id));
     setSel((s) => new Set([...s].filter((x) => here.has(x))));
     setNode(undefined);
     setRule(undefined);
+    return true;
   }, [history.step, put]);
 
   useEffect(() => {
@@ -431,6 +442,11 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
     copied(c.ids, t);
     apply({ page: c.page, ids: c.ids });
   }, [apply, copied, sel]);
+  const nudge = useCallback((x: number, y: number, far: boolean) => {
+    const d = prefs.nudge * (far ? 10 : 1);
+    const s = viewMatrix(now());
+    change(transformIn(now(), sel, mul(mul(s, move(x * d, y * d)), inverse(s))), "nudge");
+  }, [change, prefs.nudge, sel]);
   const remove = useCallback(() => { const p = now(); change({ ...p, objects: p.objects.filter((o) => !sel.has(o.id)) }); select([]); }, [change, select, sel]);
 
   useEffect(() => {
@@ -482,9 +498,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       }
       if (by && sel.size && !(e.target as HTMLElement).matches("[role=tab], [type=range], [role=radio]")) {
         did();
-        const d = prefs.nudge * (e.shiftKey ? 10 : 1);
-        const s = viewMatrix(pg);
-        return change(transformIn(pg, sel, mul(mul(s, move(by[0]! * d, by[1]! * d)), inverse(s))), "nudge");
+        return nudge(by[0]!, by[1]!, e.shiftKey);
       }
       if (e.shiftKey && k === "r") { did(); return changePrefs({ rulers: !prefs.rulers }); }
       if (e.key === ";") { did(); return changePrefs({ guides: !prefs.guides }); }
@@ -495,7 +509,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [again, change, changePrefs, copy, enter, guide, inside, paste, penPoints, prefs, remove, rule, sel, select, step, tool]);
+  }, [again, change, changePrefs, copy, enter, guide, inside, nudge, paste, penPoints, prefs, remove, rule, sel, select, step, tool]);
 
   const rendered = useCallback(() => {
     if (latest.current?.at !== 0 || trying.current) return;
@@ -513,6 +527,30 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const count = checks?.filter((c) => c.level !== "info").length ?? 0;
   const choose = (t: Tab) => { if (tab === t && open) setOpen(false); else show(t); };
   const rename = () => { const t = prompt("Name of this drawing", title)?.trim(); if (t && live.current) { live.current = { ...live.current, drawing: { ...live.current.drawing, title: t, updatedAt: new Date().toISOString() } }; pending.current = true; void flush(); bump((n) => n + 1); } };
+  const doCopy = () => { copy(); setSaid({ text: "Copied" }); };
+  const on = page.objects.filter((o) => selectedOnPage.has(o.id));
+  const one = on.length === 1 ? on[0] : undefined;
+  const tint = one && (fillOf(one) ?? strokeOf(one));
+  const units = new Set(on.map((o) => o.groups[inside.length] ?? o.id)).size;
+  /** Opens the colour that is seen first: the fill, or for a line the stroke. */
+  const colours = () => { show("props"); setTimeout(() => { const heads = [...document.querySelectorAll<HTMLElement>(".side .colour-head")]; const h = heads[one && !fillOf(one) ? 1 : 0] ?? heads[0]; if (h?.getAttribute("aria-expanded") === "false") h.click(); h?.scrollIntoView({ block: "start" }); }); };
+  const quick: Action[] = [
+    ...(several ? [{ icon: "done", name: "Done", label: "Done selecting several", onClick: () => setSeveral(false) }] : []),
+    ...(on.length ? [
+      ...(one?.kind === "text" ? [{ icon: "text", name: "Edit", label: "Edit the text", onClick: () => enter(one) }] : []),
+      ...(tint || on.length > 1 ? [{ mark: <span className="dab small" style={{ background: tint ? paintCss(tint, engine.space) : "conic-gradient(#e33, #ee3, #3c5, #3ae, #a3e, #e33)" }} />, name: "Colour", onClick: colours }] : []),
+      { icon: "both", name: "Nudge", onClick: () => setNudging(true) },
+      { icon: "twin", name: "Duplicate", onClick: again },
+      { icon: "bin", name: "Delete", onClick: remove },
+      ...(units > 1 ? [{ icon: "group", name: "Group", onClick: () => change(group(page, sel, inside.length)) }] : on.some((o) => o.groups.length > inside.length) ? [{ icon: "group", name: "Ungroup", onClick: () => change(ungroup(page, sel, inside.length)) }] : []),
+      { icon: "copy", name: "Copy", onClick: doCopy },
+      { icon: "front", name: "To front", onClick: () => change(reorder(page, sel, "front")) },
+      { icon: "back", name: "To back", onClick: () => change(reorder(page, sel, "back")) },
+      { icon: "straight", name: "Straight", label: "Straight: move level or upright, turn by 45°", pressed: straight, onClick: () => setStraight(!straight) },
+    ] : []),
+    ...(clipboard ? [{ icon: "paste", name: "Paste", onClick: paste }] : []),
+  ];
+  const canStraight = ["rect", "round", "ellipse", "polygon", "star", "spiral", "line", "knife", "gradient", "measure", "protractor"].includes(tool);
   const measuring = tool === "measure" || tool === "protractor" ? tool : undefined;
   // The one tapped last; for a group, any object of it will do.
   const last = [...sel].findLast((x) => selectedOnPage.has(x));
@@ -523,7 +561,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
 
   return (
     <UnitContext value={prefs.unit}>
-    <div className={`editor drawing${open ? " open" : ""}${prefs.rulers ? " ruled" : ""}`}>
+    <div className={`editor drawing${open ? " open" : ""}${prefs.rulers ? " ruled" : ""}`} style={sheet.style}>
       <header className="bar">
         <button type="button" className="btn quiet back" onClick={() => void flush().then(onBack)}>‹ Labels</button>
         <h1><button type="button" className="rename" title={`${title}. Tap to rename.`} onClick={rename}>{title}</button></h1>
@@ -546,18 +584,22 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       </div>
       <DrawCanvas ref={canvas} engine={engine} pageIndex={doc.at} page={page} tool={tool} sel={selectedOnPage} inside={inside} several={several} keepShape={keepShape} node={node} onNode={setNode}
         onSelect={select} onChange={change} onEnter={enter} onDrawn={drawn} onText={addText} onPen={setPenPoints} onRendered={rendered}
-        trial={tried} onStroke={stroke} onCut={cut} onPick={pick} onBuild={doBuild} gradient={gradient} onGradient={runGradient} onCopied={copied}
+        straight={straight} onStep={(to) => { if (step(to)) setSaid({ text: to === "past" ? "Undone" : "Done again" }); }} trial={tried} onStroke={stroke} onCut={cut} onPick={pick} onBuild={doBuild} gradient={gradient} onGradient={runGradient} onCopied={copied}
         prefs={prefs} rule={rule} onRule={setRule} guide={guide} onGuide={chooseGuide} onCorner={() => { setTool("select"); select([]); show("props"); setTimeout(() => document.getElementById("measurements")?.scrollIntoView({ block: "start" })); }} />
-      <div className={`draw-help${(tool === "select" || tool === "hand") && !inside.length ? " idle" : ""}`}>
+      <div className={`draw-help${(tool === "select" || tool === "hand") && !inside.length ? " idle" : penPoints || (tool !== "select" && tool !== "hand") ? "" : " away"}`}>
         {penPoints > 0 ? <>
           <button type="button" className="btn primary" disabled={penPoints < 2} onClick={() => canvas.current?.finishPen()}>Finish</button>
           <button type="button" className="btn" onClick={() => canvas.current?.dropPenPoint()}>Remove last point</button>
           <button type="button" className="btn" onClick={() => canvas.current?.cancelPen()}>Cancel</button>
-        </> : tool !== "select" && tool !== "hand" ? <ToolSettings tool={tool} o={prefs.tools} onOptions={setOptions} onTool={setTool} short={!!measuring && !!rule}>{need && <span className="tip">{need}</span>}</ToolSettings>
-          : !inside.length ? <span className="tip">{tool === "hand" ? "Drag to move the view." : "Click something to change it, or drag around several things. Double-click to edit text or go into a group."}</span>
+        </> : tool !== "select" && tool !== "hand" ? <ToolSettings tool={tool} o={prefs.tools} onOptions={setOptions} onTool={setTool} short={!!measuring && !!rule} straight={canStraight ? straight : undefined} onStraight={setStraight}>{need && <span className="tip">{need}</span>}</ToolSettings>
+          : !inside.length ? <span className="tip">{tool === "hand" ? "Drag to move the view." : <><span className="mouse-only">Click something to change it, or drag around several things. Double-click to edit text or go into a group.</span><span className="touch-only">Tap something to change it, then drag it. Double-tap to edit text or go into a group.</span></>}</span>
           : <><span>Inside a group</span><button type="button" className="btn" onClick={() => select([], [])}>Leave</button></>}
       </div>
-      <div className="tabs">
+      {tool === "select" && selectedOnPage.size > 0 && nudging ? <NudgeBar step={say(prefs.nudge * (bigStep ? 10 : 1), prefs.unit)} big={bigStep} onBig={() => setBigStep(!bigStep)} onMove={(x, y) => nudge(x, y, bigStep)} onDone={() => setNudging(false)} />
+        : tool === "select" && quick.length > 0 && <QuickBar actions={quick} />}
+      <p className="said" role="status">{said?.text}</p>
+      <div className="tabs" {...sheet.row}>
+        <span className="grip" aria-hidden="true" />
         <div className="tablist" role="tablist" aria-label="Drawing">
           <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => choose("props")}>{measuring ? "Measure" : selectedOnPage.size ? "Properties" : "Page"}</button>
           <button type="button" role="tab" aria-selected={tab === "objects"} onClick={() => choose("objects")}>Objects</button>
@@ -568,10 +610,10 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       </div>
       <section key={`${tab} ${measuring ?? (selectedOnPage.size > 0)}`} className="side" role="tabpanel" aria-label={tab === "props" ? "Properties" : tab === "objects" ? "Objects" : "Checks"}>
         {tab === "props" && measuring && <MeasurePanel tool={measuring} page={page} sel={selectedOnPage} engine={engine} rule={rule && (rule.kind === "tape") === (measuring === "measure") ? rule : undefined} onRule={setRule} onPage={(p, ids) => { change(p); if (ids) select(ids, []); }} />}
-        {tab === "props" && !measuring && !selectedOnPage.size && <PagePanel page={page} engine={engine} prefs={prefs} onPrefs={changePrefs} guide={guide} onGuide={chooseGuide} onPage={change} />}
+        {tab === "props" && !measuring && !selectedOnPage.size && <PagePanel page={page} engine={engine} prefs={prefs} onPrefs={changePrefs} guide={guide} onGuide={chooseGuide} onPage={change} onPaste={clipboard && paste} />}
         {tab === "props" && !measuring && selectedOnPage.size > 0 && <Properties engine={engine} page={page} sel={selectedOnPage} depth={inside.length} typing={typing} keepShape={keepShape} onKeepShape={setKeepShape} node={node} onNode={setNode} apply={apply} select={select}
           onReplaceImage={(x) => { replacing.current = x; pictures.current?.click(); }} onAddFont={() => fontFile.current?.click()} onProblem={setProblem}
-          pin={pin} onPin={setPin} arrange={arrange} onArrange={setArrange} last={last} ink={(g) => canvas.current?.ink(g) ?? Promise.resolve([])} studio={studio!} onTrial={showTrial} onTool={setTool} />}
+          pin={pin} onPin={setPin} arrange={arrange} onArrange={setArrange} last={last} ink={(g) => canvas.current?.ink(g) ?? Promise.resolve([])} studio={studio!} onTrial={showTrial} onTool={setTool} onCopy={doCopy} onPaste={clipboard && paste} onNudge={() => { setTool("select"); setNudging(true); }} />}
         {tab === "objects" && <ObjectsPanel engine={engine} page={page} sel={selectedOnPage} inside={inside} onSelect={select} onChange={change} />}
         {tab === "checks" && <ChecksPanel checks={checks} onShow={(c) => { setTool("select"); select(c.ids, []); }} onFix={(f) => change(f(now()))} />}
       </section>

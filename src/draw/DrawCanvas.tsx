@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Engine } from "./engine";
 import { inSegs, isOn, topAt } from "./hit";
 import { regions, type Region } from "./paper";
@@ -62,6 +62,10 @@ interface Props {
   onRule: (r: Rule | undefined) => void;
   guide: string | undefined;
   onGuide: (id: string | undefined) => void;
+  /** What Shift does while drawing, for fingers: level, upright, 45° or equal sides. */
+  straight: boolean;
+  /** A tap with two fingers, or with three. */
+  onStep: (to: "past" | "future") => void;
   /** The corner of the rulers was tapped. */
   onCorner: () => void;
 }
@@ -249,11 +253,15 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
 
   // ------------------------------------------------------------------- view
 
-  const fitView = useCallback((): View => {
+  /** What is chosen, as seen. */
+  const frameRef = useRef<Box>(undefined);
+  /** The view from before the space got short. */
+  const kept = useRef<{ view: View; fitted: boolean }>(undefined);
+  const fitView = useCallback((only?: Box): View => {
     const { w, h } = box.current;
     const pad = Math.min(36, w * 0.05);
     const height = h - edge - (matchMedia("(pointer: coarse)").matches ? 0 : 54);
-    const b = mapBox(page.bleed, S);
+    const b = only ?? mapBox(page.bleed, S);
     const k = Math.max(0.02, Math.min((w - edge - 2 * pad) / (b[2] - b[0]), (height - 2 * pad) / (b[3] - b[1]), 6));
     return { k, x: edge + (w - edge - (b[0] + b[2]) * k) / 2, y: edge + (height - (b[1] + b[3]) * k) / 2 };
   }, [page.bleed, S, edge]);
@@ -278,7 +286,21 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  useLayoutEffect(() => { if (size.w) (fitted.current ? fit : () => apply(viewRef.current))(); }, [size.w, size.h, fit, apply]);
+  useLayoutEffect(() => {
+    if (!size.w) return;
+    // Under a tall panel or a keyboard a whole page is a speck: what is being changed matters more.
+    if (size.h < SHORT_PX && frameRef.current) {
+      kept.current ??= { view: viewRef.current, fitted: fitted.current };
+      fitted.current = true;
+      const near = fitView(frameRef.current);
+      const now = kept.current.view;
+      return apply(near.k <= 4 * now.k ? near : zoomed(near, 4 * now.k, size));
+    }
+    const was = kept.current;
+    kept.current = undefined;
+    if (was && !was.fitted) { fitted.current = false; return apply(was.view); }
+    if (fitted.current) fit(); else apply(viewRef.current);
+  }, [size.w, size.h, fit, fitView, apply]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** From the screen to screen points (y down), and on to the page. */
   const toView = (q: Pt): Pt => ({ x: (q.x - viewRef.current.x) / viewRef.current.k, y: (q.y - viewRef.current.y) / viewRef.current.k });
@@ -287,6 +309,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
 
   const chosen = useMemo(() => page.objects.filter((o) => sel.has(o.id) && !o.hidden), [page.objects, sel]);
   const frame = useMemo(() => (chosen.length ? mapBox(boundsOf(chosen), S) : undefined), [chosen, S]);
+  frameRef.current = frame;
   const single = chosen.length === 1 ? chosen[0] : undefined;
   const bending = tool === "nodes" && single?.kind === "path" ? (bent?.id === single.id ? bent : single) : undefined;
   const points = useMemo(() => (bending && bending.segs.length < 1500 ? nodes(bending.segs) : []), [bending]);
@@ -367,6 +390,11 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
 
   const fingers = useRef(new Map<number, Pt>());
   const pinched = useRef(false);
+  /** Several fingers that come down and go up again in place are a tap. */
+  const many = useRef({ t: 0, n: 0, moved: false });
+  /** Where a finger is dragging: it hides what is under it. */
+  const [finger, setFinger] = useState<Pt>();
+  const marks = useId();
   const lastTap = useRef({ t: 0, x: 0, y: 0 });
   const space = useRef(false);
   const local = (e: { clientX: number; clientY: number }): Pt => { const r = area.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
@@ -434,7 +462,11 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     const q = local(e);
     if (touch) {
       fingers.current.set(e.pointerId, q);
+      setFinger(undefined);
+      if (fingers.current.size === 1) many.current = { t: e.timeStamp, n: 1, moved: false };
       if (fingers.current.size > 1) {
+        many.current.n = fingers.current.size;
+        if (moved.current) many.current.moved = true;
         // A second finger always means moving the view: whatever the first one began is dropped.
         pinched.current = true;
         if (dragRef.current.kind !== "none") { if (dragRef.current.kind === "pen") setPen(penRef.current.slice(0, -1)); showLive(undefined); setBent(undefined); bentRef.current = undefined; setGuides(NO_LINES); setDrag({ kind: "none" }); if (lifted.current?.childNodes.length) { drop(); const s = shown.current; if (s) void redraw(s, ++wanted.current); } }
@@ -546,6 +578,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     const touch = e.pointerType === "touch";
     if (touch && fingers.current.has(e.pointerId)) {
       if (fingers.current.size > 1) {
+        if (!many.current.moved) { if (dist(q, fingers.current.get(e.pointerId)!) < 8) return; many.current.moved = true; }
         const mid = () => { const [a, b] = [...fingers.current.values()]; return { c: { x: (a!.x + b!.x) / 2, y: (a!.y + b!.y) / 2 }, d: dist(a!, b!) }; };
         const before = mid();
         fingers.current.set(e.pointerId, q);
@@ -584,6 +617,8 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     }
     if (!moved.current && dist(q, startPx.current) < (touch ? 7 : 3)) return;
     moved.current = true;
+    if (touch && d.kind !== "pan") setFinger(q);
+    const straight = e.shiftKey || props.straight;
     const v = toView(q);
     if (d.kind === "pan") { fitted.current = false; apply({ ...d.from, x: d.from.x + q.x - d.start.x, y: d.from.y + q.y - d.start.y }); return; }
     if (d.kind === "marquee") return setDrag({ ...d, now: v });
@@ -597,11 +632,11 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
       const r = d.now;
       const turned = (from: Pt, step: number): Pt => { setGuides(NO_LINES); const a = (Math.round(heading(from, v) / step) * step * Math.PI) / 180; const l = distance(from, v); return { x: from.x + Math.cos(a) * l, y: from.y + Math.sin(a) * l }; };
       if (r.kind === "tape") {
-        if (e.shiftKey) n = turned(d.part === "a" ? r.b : r.a, 45);
+        if (straight) n = turned(d.part === "a" ? r.b : r.a, 45);
         return setDrag({ ...d, now: { ...r, [d.part]: n } });
       }
       if (d.part === "c") return setDrag({ ...d, now: mapRule(r, move(n.x - r.c.x, n.y - r.c.y)) });
-      if (e.shiftKey) n = turned(r.c, 15);
+      if (straight) n = turned(r.c, 15);
       // The second arm starts out level, so the first drag already gives an angle.
       return setDrag({ ...d, now: { ...r, [d.part]: n, ...(d.fresh ? { b: { x: r.c.x + Math.max(distance(r.c, n), 40 / viewRef.current.k), y: r.c.y } } : {}) } });
     }
@@ -609,7 +644,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
       const last = d.pts.at(-1)!;
       setAt(q);
       // With Shift a straight line, level, upright or at 45°.
-      if (d.what === "knife" && (e.shiftKey || e.altKey)) { const a0 = d.pts[0]!; const [dx, dy] = [v.x - a0.x, v.y - a0.y]; const a = e.shiftKey ? Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4) : Math.atan2(dy, dx); const l = Math.hypot(dx, dy); return setDrag({ ...d, pts: [a0, { x: a0.x + Math.cos(a) * l, y: a0.y + Math.sin(a) * l, f: 1 }] }); }
+      if (d.what === "knife" && (straight || e.altKey)) { const a0 = d.pts[0]!; const [dx, dy] = [v.x - a0.x, v.y - a0.y]; const a = straight ? Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4) : Math.atan2(dy, dx); const l = Math.hypot(dx, dy); return setDrag({ ...d, pts: [a0, { x: a0.x + Math.cos(a) * l, y: a0.y + Math.sin(a) * l, f: 1 }] }); }
       // Every step of a fast pen counts, not only the one that came with this frame.
       const more = (e.nativeEvent.getCoalescedEvents?.() ?? []).map((c) => ({ ...toView(local(c)), f: pressure(c) }));
       const add: HandPoint[] = [];
@@ -620,7 +655,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     if (d.kind === "gradient") {
       let n = snapPoint(v, e.altKey);
       const from = d.part === "b" ? d.a : d.b;
-      if (e.shiftKey) { const a = Math.round(Math.atan2(n.y - from.y, n.x - from.x) / (Math.PI / 4)) * (Math.PI / 4); const l = distance(from, n); n = { x: from.x + Math.cos(a) * l, y: from.y + Math.sin(a) * l }; }
+      if (straight) { const a = Math.round(Math.atan2(n.y - from.y, n.x - from.x) / (Math.PI / 4)) * (Math.PI / 4); const l = distance(from, n); n = { x: from.x + Math.cos(a) * l, y: from.y + Math.sin(a) * l }; }
       const next = { ...d, [d.part]: n };
       if (distance(next.a, next.b) > 1e-3) props.onGradient(next.a, next.b, false);
       return setDrag(next);
@@ -628,7 +663,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
     if (d.kind === "build") { const i = areaAt(q); return i === undefined || d.hit.has(i) ? undefined : setDrag({ kind: "build", hit: new Set([...d.hit, i]) }); }
     if (d.kind === "shape") {
       let n = snapPoint(v, e.altKey);
-      if (e.shiftKey) {
+      if (straight) {
         const [dx, dy] = [n.x - d.start.x, n.y - d.start.y];
         if (d.what === "line" || d.what === "polygon" || d.what === "star" || d.what === "spiral") { const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4); const l = Math.hypot(dx, dy); n = { x: d.start.x + Math.cos(a) * l, y: d.start.y + Math.sin(a) * l }; } else { const l = Math.max(Math.abs(dx), Math.abs(dy)); n = { x: d.start.x + Math.sign(dx || 1) * l, y: d.start.y + Math.sign(dy || 1) * l }; }
       }
@@ -644,13 +679,21 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
       return setBent(next);
     }
     if (!wasLifted.current) { wasLifted.current = true; void lift(p.current.sel).catch(() => undefined); }
-    showLive(liveMat(d, v, e));
+    // For corners there is a button of its own: keep proportions.
+    showLive(liveMat(d, v, props.straight && d.kind !== "scale" ? { shiftKey: true, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey } : e));
   };
 
   const up = (e: React.PointerEvent) => {
     const touch = e.pointerType === "touch";
-    if (touch) fingers.current.delete(e.pointerId);
-    if (pinched.current) { if (!fingers.current.size) pinched.current = false; return; }
+    if (touch) { fingers.current.delete(e.pointerId); setFinger(undefined); }
+    if (e.type === "pointercancel") many.current.moved = true;
+    if (pinched.current) {
+      if (fingers.current.size) return;
+      pinched.current = false;
+      const { t, n, moved: far } = many.current;
+      if (!far && e.timeStamp - t < 400 && (n === 2 || n === 3)) props.onStep(n === 2 ? "past" : "future");
+      return;
+    }
     const d = dragRef.current;
     const q = local(e);
     setGuides(NO_LINES);
@@ -821,6 +864,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
   const penPx = (q: Pt) => at(V, q.x, q.y);
   const shownRule = drag.kind === "rule" ? drag.now : measuring ? ruled : undefined;
   const u = prefs.unit;
+  const R = coarse() ? 5.5 : 4;
   /** Numbers beside whatever is being done. */
   const notes: Array<{ x: number; y: number; text: string; main?: boolean; mid?: boolean }> = [];
   const beside = (p: Pt, text: string) => { const c = at(V, p.x, p.y); notes.push({ x: c.x + 12, y: c.y + 12, text }); };
@@ -843,7 +887,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
       <div className="canvas-area" ref={area} data-testid="draw-canvas" role="application" aria-label="Drawing" onPointerDown={downAny} onPointerMove={onMove} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { setHover(new Set()); setAt(undefined); setOverArea(undefined); pointer(undefined); setSpaces([]); if (measuring && dragRef.current.kind === "none") setGuides(NO_LINES); }} onContextMenu={(e) => e.preventDefault()}>
         <div ref={paper} className="draw-layer" hidden={prefs.outline} />
         <div ref={lifted} className="draw-layer" hidden={prefs.outline} />
-        <svg className="draw-marks" width={size.w} height={size.h} aria-hidden="true">
+        <svg className="draw-marks" width={size.w} height={size.h} aria-hidden="true"><g id={marks}>
           {prefs.outline && <g className="mark-wire" transform={css(SV)}>{page.objects.filter((o) => !o.hidden).slice(0, 4000).map(outline)}</g>}
           {prefs.grid && <path className="mark-grid" d={gridPath(size, view, zero, prefs.gridSize)} />}
           <polygon className="mark-bleed" points={boxPx(mapBox(page.bleed, S))} />
@@ -853,13 +897,13 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
           {drag.kind === "none" && hover.size > 0 && <g className="mark-hover" transform={css(SV)}>{page.objects.filter((o) => hover.has(o.id) && !sel.has(o.id)).slice(0, 80).map(outline)}</g>}
           {chosen.length > 0 && chosen.length <= 80 && !bending && <g className="mark-on" transform={css(mul(S, LV))}>{chosen.map(outline)}</g>}
           {hs && <polygon className="mark-frame" points={hs.map((c) => `${c.x},${c.y}`).join(" ")} />}
-          {hs && drag.kind === "none" && (() => { const t = lerp([0.5, 0]); return <><line className="mark-frame" x1={t.x} y1={t.y} x2={t.x} y2={t.y - ROTATE_PX} /><circle className="mark-handle" cx={t.x} cy={t.y - ROTATE_PX} r={5} /></>; })()}
-          {hs && drag.kind === "none" && HANDLES.filter((h) => !((tight[0] && h[0] === 0.5) || (tight[1] && h[1] === 0.5))).map((h) => { const c = lerp(h); return <rect key={h.join()} className="mark-handle" x={c.x - 4} y={c.y - 4} width={8} height={8} />; })}
+          {hs && drag.kind === "none" && (() => { const t = lerp([0.5, 0]); return <><line className="mark-frame" x1={t.x} y1={t.y} x2={t.x} y2={t.y - ROTATE_PX} /><circle className="mark-handle" cx={t.x} cy={t.y - ROTATE_PX} r={R + 1} /></>; })()}
+          {hs && drag.kind === "none" && HANDLES.filter((h) => !((tight[0] && h[0] === 0.5) || (tight[1] && h[1] === 0.5))).map((h) => { const c = lerp(h); return <rect key={h.join()} className="mark-handle" x={c.x - R} y={c.y - R} width={2 * R} height={2 * R} />; })}
           {bending && bm && <>
             <path className="mark-path" d={toSvgPath(mapSegs(bending.segs, bm))} />
             {points.map((n) => { const c = at2(n.p); const on = n.i === props.node; return <g key={n.i}>
-              {on && [n.a, n.b].map((h, k) => { if (!h) return null; const c2 = at2(h); return <g key={k}><line className="mark-arm" x1={c.x} y1={c.y} x2={c2.x} y2={c2.y} /><circle className="mark-handle" cx={c2.x} cy={c2.y} r={4.5} /></g>; })}
-              <rect className={on ? "mark-node on" : "mark-node"} x={c.x - 3.5} y={c.y - 3.5} width={7} height={7} />
+              {on && [n.a, n.b].map((h, k) => { if (!h) return null; const c2 = at2(h); return <g key={k}><line className="mark-arm" x1={c.x} y1={c.y} x2={c2.x} y2={c2.y} /><circle className="mark-handle" cx={c2.x} cy={c2.y} r={R + 0.5} /></g>; })}
+              <rect className={on ? "mark-node on" : "mark-node"} x={c.x - R + 0.5} y={c.y - R + 0.5} width={2 * R - 1} height={2 * R - 1} />
             </g>; })}
           </>}
           {pen.length > 0 && <>
@@ -889,8 +933,9 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
           {guides.dot && (() => { const c = at(V, guides.dot.x, guides.dot.y); return <rect className="mark-dot" x={c.x - 5} y={c.y - 5} width={10} height={10} />; })()}
           {(drag.kind !== "none" || measuring) && guides.x.map((x) => <line key={`x${x}`} className="mark-guide" x1={x * view.k + view.x} x2={x * view.k + view.x} y1={0} y2={size.h} />)}
           {(drag.kind !== "none" || measuring) && guides.y.map((y) => <line key={`y${y}`} className="mark-guide" y1={y * view.k + view.y} y2={y * view.k + view.y} x1={0} x2={size.w} />)}
-        </svg>
-        {notes.map((n, i) => <span key={i} className={n.main ? "hud main" : "hud"} style={{ left: Math.min(Math.max(n.x, edge + 4), size.w - 8), top: Math.min(Math.max(n.y, edge + 4), size.h - 26), ...(n.x > size.w - 110 && !n.mid ? { transform: "translateX(-100%)" } : n.mid ? { transform: "translate(-50%, -50%)" } : {}) }}>{n.text}</span>)}
+        </g></svg>
+        {finger && <Loupe at={finger} glass={GLASS.has(drag.kind)} left={finger.x > size.w / 2} edge={edge} marks={marks} picture={prefs.outline ? null : (paper.current?.firstElementChild as HTMLCanvasElement | null)} view={view} drawn={drawnAt.current} width={size.w}>{notes[0]?.text}</Loupe>}
+        {!finger && notes.map((n, i) => <span key={i} className={n.main ? "hud main" : "hud"} style={{ left: Math.min(Math.max(n.x, edge + 4), size.w - 8), top: Math.min(Math.max(n.y, edge + 4), size.h - 26), ...(n.x > size.w - 110 && !n.mid ? { transform: "translateX(-100%)" } : n.mid ? { transform: "translate(-50%, -50%)" } : {}) }}>{n.text}</span>)}
       </div>
       {prefs.rulers && size.w > 0 && <Rulers ref={rulers} w={size.w} h={size.h} view={view} zero={drag.kind === "zero" ? drag.now : zero} unit={prefs.unit} band={frame && mapBox(frame, L)} onStart={fromRuler} />}
       {failed && <p className="draw-failed" role="alert">This page could not be shown. Undo the last change.</p>}
@@ -903,6 +948,40 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
   );
 });
 const ROTATE_PX = 24;
+/** Less height than this shows what is chosen instead of the page. */
+const SHORT_PX = 170;
+/** The same middle at another scale. */
+const zoomed = (v: View, k: number, s: { w: number; h: number }): View => ({ k, x: s.w / 2 - ((s.w / 2 - v.x) * k) / v.k, y: s.h / 2 - ((s.h / 2 - v.y) * k) / v.k });
+const coarse = () => matchMedia("(pointer: coarse)").matches;
+
+/** What is placed to a point, so the point has to be seen. */
+const GLASS: ReadonlySet<Drag["kind"]> = new Set(["node", "pen", "shape", "rule", "gradient", "guide", "zero"]);
+const GLASS_PX = 116;
+/** What is under the finger, twice as large and out of its way, with the numbers that go with it. */
+function Loupe({ at: q, glass, left, edge, marks, picture, view, drawn, width, children }: { at: Pt; glass: boolean; left: boolean; edge: number; marks: string; picture: HTMLCanvasElement | null; view: View; drawn: View; width: number; children?: ReactNode }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const r = Math.min(3, window.devicePixelRatio || 1);
+  useLayoutEffect(() => {
+    const g = ref.current?.getContext("2d");
+    if (!g) return;
+    g.clearRect(0, 0, GLASS_PX * r, GLASS_PX * r);
+    if (!picture) return;
+    // The picture may still be the one from before the last zoom.
+    const f = (view.k / drawn.k) * 2 * r;
+    const [x, y] = [(view.x - (drawn.x * view.k) / drawn.k) * 2 * r, (view.y - (drawn.y * view.k) / drawn.k) * 2 * r];
+    g.drawImage(picture, x + (GLASS_PX / 2 - 2 * q.x) * r, y + (GLASS_PX / 2 - 2 * q.y) * r, width * f, ((width * picture.height) / picture.width) * f);
+  });
+  if (!glass && !children) return null;
+  return (
+    <div className="loupe" aria-hidden="true" style={{ top: edge + 10, ...(left ? { left: edge + 10 } : { right: 10 }) }}>
+      {glass && <div className="loupe-glass" style={{ width: GLASS_PX, height: GLASS_PX }}>
+        <canvas ref={ref} width={GLASS_PX * r} height={GLASS_PX * r} />
+        <svg className="draw-marks" width={GLASS_PX} height={GLASS_PX}><use href={`#${marks}`} transform={`translate(${GLASS_PX / 2 - 2 * q.x} ${GLASS_PX / 2 - 2 * q.y}) scale(2)`} /></svg>
+      </div>}
+      {children && <span className="hud">{children}</span>}
+    </div>
+  );
+}
 
 /** Lines shown while something snaps. */
 interface Lines { x: number[]; y: number[]; even: Array<{ a: Pt; b: Pt }>; dot?: Pt }

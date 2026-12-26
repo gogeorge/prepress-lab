@@ -7,7 +7,7 @@ import type { LabelDoc } from "../model/types";
 import { normalise } from "../rules/content";
 import { formatDay, formatTime } from "../ui/dates";
 import { Sheet } from "../ui/Sheet";
-import { InstallGuide, useInstallGuide } from "./InstallGuide";
+import { InstallGuide, useInstall, useInstallGuide } from "./InstallGuide";
 
 function status(d: LabelDoc): { text: string; tone: string } {
   const last = d.exports.find((e) => e.kind !== "proof");
@@ -184,6 +184,7 @@ function BlankSheet({ onClose, onMade }: { onClose: () => void; onMade: (id: str
 }
 
 function SettingsSheet({ labels, onClose, onGuide }: { labels: LabelDoc[]; onClose: () => void; onGuide: () => void }) {
+  const install = useInstall();
   const [s, setS] = useState<Settings>();
   const [who, setWho] = useState<string>();
   useEffect(() => { void getSettings().then(setS); void signedInAs().then(setWho, () => setWho("")); }, []);
@@ -208,7 +209,8 @@ function SettingsSheet({ labels, onClose, onGuide }: { labels: LabelDoc[]; onClo
             <p className="hint">Labels are only on this device. Clearing the browser’s data, or removing the app, deletes them. The backup holds labels, not drawings: export those as PDF.</p>
             <button type="button" className="btn" disabled={!labels.length} onClick={() => void send(backupFile(labels)).catch(() => undefined)}>Save all {labels.length || ""} labels to a file</button>
           </div>
-          <button type="button" className="btn" onClick={onGuide}>How to add the studio to your Home Screen</button>
+          {install ? <button type="button" className="btn" onClick={install}>Install the studio on this device</button>
+            : <button type="button" className="btn" onClick={onGuide}>How to add the studio to your Home Screen</button>}
         </div>
       )}
     </Sheet>
