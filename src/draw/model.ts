@@ -1,3 +1,5 @@
+import { track, type Track } from "./curves";
+
 /**
  * A drawing: the pages of a PDF taken apart into objects. All positions are in
  * the page's own points, y up, as in the PDF. Everything here is plain data
@@ -16,13 +18,19 @@ export type Seg =
  * spot colour, an ICC profile), so it goes back out untouched.
  */
 export interface Paint {
-  cs: "gray" | "rgb" | "cmyk" | "res" | "pattern";
+  cs: "gray" | "rgb" | "cmyk" | "res" | "pattern" | "gradient";
   res?: string;
   v: readonly number[];
   /** Pattern or gradient, and how far it was moved from where the file has it. */
   pattern?: string;
+  /**
+   * For a gradient made here: from its own space to the page. It runs from
+   * 0,0 to 1,0, or from 0,0 outwards to a circle of radius 1.
+   */
   pm?: Mat;
+  grad?: Gradient;
 }
+export interface Gradient { kind: "linear" | "radial"; /** In CMYK, in order, from 0 to 1. */ stops: ReadonlyArray<{ at: number; v: readonly number[] }> }
 export const BLACK: Paint = { cs: "gray", v: [0] };
 
 /** An ExtGState of the file. `m` is kept for soft masks, which are placed on the page by it. */
@@ -71,7 +79,9 @@ export interface Glyph { c: string; u: string; w: number; k?: number }
 export interface Run { font: string; size: number; tc: number; tw: number; tz: number; fill: Paint; stroke: Paint; glyphs: readonly Glyph[] }
 /** `block` marks a line of a text block: how wide lines may get (null: as typed) and how far apart they are, in the line's own units. */
 export type Anchor = "start" | "middle" | "end";
-export interface TextObj extends Base { kind: "text"; runs: readonly Run[]; tr: number; anchor?: Anchor; block?: { w: number | null; lead: number } }
+export interface TextObj extends Base { kind: "text"; runs: readonly Run[]; tr: number; anchor?: Anchor; block?: { w: number | null; lead: number }; along?: Along }
+/** The path a line of text follows, in the line's own space. The anchor sits `start` along it; `rise` lifts the letters off it. */
+export interface Along { segs: readonly Seg[]; start: number; rise: number }
 export interface ImageObj extends Base { kind: "image"; xobj: string }
 /** A transparency group that would look different taken apart. Moves and scales as one. */
 export interface FormObj extends Base { kind: "form"; xobj: string; box: Box }
@@ -213,8 +223,29 @@ function innerBox(o: Obj): Box {
     case "path": return segsBox(o.segs);
     case "image": return [0, 0, 1, 1];
     case "form": case "raw": return o.box;
-    case "text": { const s = Math.max(...o.runs.map((r) => r.size)); return [0, -0.24 * s, textWidth(o), 0.76 * s]; }
+    case "text": {
+      const s = Math.max(...o.runs.map((r) => r.size));
+      if (!o.along) return [0, -0.24 * s, textWidth(o), 0.76 * s];
+      const b = alongPath(o).reduce<Box>((x, g) => (g.g.u.trim() ? union(x, pointsBox(boxCorners([0, -0.24 * s, Math.max(0.01, advance(g.r, g.g)), 0.76 * s], g.m))) : x), EMPTY);
+      return isEmpty(b) ? segsBox(o.along.segs) : b;
+    }
   }
+}
+const tracks = new WeakMap<readonly Seg[], Track>();
+export const trackOf = (a: Along): Track => { let t = tracks.get(a.segs); if (!t) { const b = segsBox(a.segs); tracks.set(a.segs, (t = track(a.segs, Math.max(1e-4, Math.max(b[2] - b[0], b[3] - b[1]) / 5000)))); } return t; };
+/** Where each letter of a line on a path goes, in the line's own space. */
+export function alongPath(o: TextObj): Array<{ r: Run; g: Glyph; m: Mat }> {
+  const a = o.along!;
+  const t = trackOf(a);
+  let x = a.start - { start: 0, middle: 0.5, end: 1 }[o.anchor ?? "start"] * textWidth(o);
+  return o.runs.flatMap((r) => r.glyphs.map((g) => {
+    const w = advance(r, g);
+    // Without its letter spacing, or tightly set letters would lean.
+    const half = ((g.w / 1000) * r.size * r.tz) / 2;
+    const { p, t: d } = t.at(x + half);
+    x += w;
+    return { r, g, m: [d.x, d.y, -d.y, d.x, p.x - d.x * half - d.y * a.rise, p.y - d.y * half + d.x * a.rise] as Mat };
+  }));
 }
 /** The four corners of the object, which are not upright once it is turned. */
 export const corners = (o: Obj): Pt[] => boxCorners(innerBox(o), o.m);
@@ -238,7 +269,7 @@ export const fillOf = (o: Obj): Paint | undefined =>
 export const strokeOf = (o: Obj): Paint | undefined =>
   o.kind === "path" ? (o.stroke ? o.look.stroke : undefined) : o.kind === "text" ? (o.tr === 1 || o.tr === 2 ? o.runs[0]!.stroke : undefined) : undefined;
 
-const movePaint = (p: Paint, t: Mat): Paint => (p.cs === "pattern" ? { ...p, pm: mul(p.pm ?? I, t) } : p);
+const movePaint = (p: Paint, t: Mat): Paint => (p.cs === "pattern" || p.cs === "gradient" ? { ...p, pm: mul(p.pm ?? I, t) } : p);
 
 /** Moves, scales or turns an object. Strokes grow with an even scaling, and keep their width in an uneven one. */
 export function transform(o: Obj, t: Mat, own: (c: Clip) => boolean = () => true): Obj {

@@ -1,22 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getDrawing, saveDrawing, savePreview, type Drawing, type DrawingPages } from "../data/store";
+import { build, gradientEnds, gradientMatrix, gradientOver, swap, takeLook } from "../draw/actions";
 import { ChecksPanel } from "../draw/ChecksPanel";
-import { Icon, IconButton } from "../draw/controls";
-import { DrawCanvas, type CanvasHandle, type Tool } from "../draw/DrawCanvas";
+import { inkCss, rgbToCmyk } from "../draw/colour";
+import { IconButton } from "../draw/controls";
+import { DrawCanvas, type CanvasHandle, type FreeTool, type HandPoint, type Tool } from "../draw/DrawCanvas";
 import { DrawExport } from "../draw/DrawExport";
-import { checkPage, type Check } from "../draw/edits";
+import { checkPage, isShape, toCmyk, type Check } from "../draw/edits";
 import { Engine } from "../draw/engine";
 import { readPicture, sizeOf } from "../draw/files";
 import {
-  BLACK, boundsOf, boxCentre, duplicate, group, inverse, LOOK, mapIn, move, mul, newId, newPath, reorder, scaleAbout, transform, transformIn, ungroup, viewMatrix, fillOf, strokeOf,
-  type ImageObj, type Mat, type Obj, type PageModel, type Paint, type Pt, type Seg, type TextObj,
+  at as atM, BLACK, boundsOf, boxCentre, mapSegs, setFill, duplicate, group, inverse, LOOK, mapIn, move, mul, newId, newPath, reorder, scaleAbout, transform, transformIn, ungroup, viewMatrix, fillOf, strokeOf,
+  type ImageObj, type Mat, type Obj, type PageModel, type Paint, type PathObj, type Pt, type Seg, type TextObj,
 } from "../draw/model";
 import { type ArrangeState } from "../draw/Arrange";
 import { type Rule } from "../draw/measure";
 import { MeasurePanel } from "../draw/MeasurePanel";
 import { ObjectsPanel } from "../draw/ObjectsPanel";
 import { PagePanel } from "../draw/PagePanel";
-import { readSvg } from "../draw/paper";
+import { outlineText } from "../draw/glyphs";
+import type { Studio } from "../draw/More";
+import { brushSegs } from "../draw/offset";
+import { erase, readSvg, slice, type Region } from "../draw/paper";
+import { pagePicture, shadowOf, traceImage } from "../draw/raster";
+import { cutAt, freehand, type ShapeKind } from "../draw/shapes";
+import { groupOf, TOOLS, ToolButtons, ToolSettings } from "../draw/ToolBar";
 import { loadPrefs, PREFS, savePrefs, type Prefs } from "../draw/prefs";
 import { Properties, type Edit, type Pin } from "../draw/Properties";
 import { paragraphAround, setFont, textRun } from "../draw/text";
@@ -25,20 +33,9 @@ import { useHistory } from "../ui/useHistory";
 import { useKeyboard } from "../ui/useKeyboard";
 
 type Tab = "props" | "objects" | "checks";
-const TOOLS: ReadonlyArray<{ id: Tool; name: string; key: string }> = [
-  { id: "select", name: "Select", key: "v" }, { id: "nodes", name: "Edit points", key: "a" }, { id: "pen", name: "Pen", key: "p" }, { id: "text", name: "Text", key: "t" },
-  { id: "rect", name: "Rectangle", key: "m" }, { id: "ellipse", name: "Ellipse", key: "l" }, { id: "line", name: "Line", key: "\\" },
-  { id: "measure", name: "Measure", key: "d" }, { id: "protractor", name: "Protractor", key: "g" }, { id: "hand", name: "Move the view", key: "h" },
-];
-const HELP: Partial<Record<Tool, string>> = {
-  nodes: "Tap a shape, then drag its points. Double-tap a point to switch between corner and curve, or the outline to add one.",
-  text: "Tap where the text should start, or tap text to edit it.",
-  rect: "Drag to draw a rectangle.", ellipse: "Drag to draw an ellipse.", line: "Drag to draw a line.",
-  measure: "Drag from one point to another to measure.", protractor: "Drag from a corner along one side, then drag the other arm.",
-};
 interface Loaded { drawing: Drawing; engine: Engine }
-/** Copied objects, for other pages of the same file. */
-let clipboard: { from: Engine; objects: Obj[] } | undefined;
+/** Copied objects, for other pages and other drawings. */
+let clipboard: { from: Engine; page: PageModel; objects: Obj[] } | undefined;
 
 const Arrow = ({ flip = false }: { flip?: boolean }) => (
   <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={flip ? { transform: "scaleX(-1)" } : undefined}><path d="M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3" /></svg>
@@ -50,7 +47,13 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const [doc, setDoc] = useState<DrawingPages>();
   const [problem, setProblem] = useState<string>();
   const [saveError, setSaveError] = useState(false);
-  const [tool, setTool] = useState<Tool>("select");
+  const [tool, setToolState] = useState<Tool>("select");
+  /** The tool used last on each button that holds several. */
+  const [lastTool, setLastTool] = useState<Readonly<Record<number, Tool>>>({});
+  const setTool = useCallback((t: Tool) => { setToolState(t); setLastTool((l) => ({ ...l, [groupOf(t)]: t })); }, []);
+  /** A page that is only being tried. It counts as long as the page it was made from is the current one. */
+  const [trial, setTrial] = useState<{ of: PageModel; page: PageModel }>();
+  const trying = useRef(false);
   const [sel, setSel] = useState<ReadonlySet<string>>(new Set());
   const [inside, setInside] = useState<readonly string[]>([]);
   const [node, setNode] = useState<number>();
@@ -75,6 +78,9 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const replacing = useRef<string>(undefined);
   /** What new shapes and texts are drawn with: the last colours chosen. */
   const style = useRef<{ fill: Paint | undefined; stroke: Paint | undefined; w: number }>({ fill: { cs: "cmyk", v: [0, 0, 0, 0.2] }, stroke: undefined, w: 1 });
+  /** The brush has a colour of its own, so that it does not start out light grey. */
+  const ink = useRef<Paint>({ cs: "cmyk", v: [0, 0, 0, 1] });
+  const lastCopy = useRef<{ ids: string; t: Mat }>(undefined);
 
   const latest = useRef<DrawingPages>(undefined);
   const live = useRef<Loaded>(undefined);
@@ -185,18 +191,112 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   // New things take the colours used last.
   useEffect(() => {
     const o = page?.objects.find((x) => sel.has(x.id));
-    if (o?.kind === "path") style.current = { fill: fillOf(o), stroke: strokeOf(o), w: o.look.w };
+    if (o?.kind !== "path") return;
+    if (o.name === "Brush stroke") ink.current = fillOf(o) ?? ink.current;
+    else style.current = { fill: fillOf(o), stroke: strokeOf(o), w: o.look.w };
   }, [page, sel]);
 
-  const drawn = useCallback((segs: Seg[], kind: "rect" | "ellipse" | "line" | "pen") => {
+  const drawn = useCallback((segs: Seg[], kind: ShapeKind | "pen") => {
     const { fill, stroke, w } = style.current;
     const closed = segs.at(-1)?.op === "Z";
-    const line = kind === "line" || !closed;
+    const line = kind === "line" || kind === "spiral" || !closed;
     const o = newPath(segs, { fill: fill ?? BLACK, stroke: stroke ?? { cs: "cmyk", v: [0, 0, 0, 1] }, w }, { fill: !line && !!fill, stroke: line || !!stroke || !fill });
     change({ ...now(), objects: [...now().objects, o] });
     select([o.id], []);
     setTool("select");
   }, [change, select]);
+
+  // ------------------------------------------------- drawing by hand and cutting
+
+  /** One after the other, each on the page the one before has left. */
+  const turn = useRef<Promise<unknown>>(Promise.resolve());
+  const inTurn = useCallback((f: () => Promise<void>, problem: string) => { turn.current = turn.current.then(f).catch((e: unknown) => { console.error(e); setProblem(problem); }); }, []);
+  const stroke = useCallback((t: FreeTool, pts: HandPoint[], k: number) => {
+    const o = prefs.tools;
+    const SI = inverse(viewMatrix(now()));
+    const add = (n: PathObj) => { change({ ...now(), objects: [...now().objects, n] }); select([n.id], []); };
+    if (t === "pencil") {
+      const segs = freehand(pts, o.calm / k, 12 / k);
+      if (segs.length > 1) add(newPath(mapSegs(segs, SI), { fill: style.current.fill ?? BLACK, stroke: style.current.stroke ?? { cs: "cmyk", v: [0, 0, 0, 1] }, w: style.current.w }, { fill: false, stroke: true }));
+      return;
+    }
+    const width = t === "brush" ? o.brush : o.eraser;
+    let far = 0;
+    const along = pts.map((p, i) => (far += i ? Math.hypot(p.x - pts[i - 1]!.x, p.y - pts[i - 1]!.y) : 0));
+    const line = pts.map((p, i) => ({ ...atM(SI, p.x, p.y), r: (width / 2) * Math.max(0.05, p.f) * (t === "brush" && o.taper && far > 0 ? Math.max(0.04, Math.sin(Math.PI * (along[i]! / far)) ** 0.6) : 1) }));
+    if (t === "brush") return inTurn(async () => { const segs = await brushSegs(line); if (segs.length) add({ ...newPath(segs, { fill: ink.current }, { fill: true, stroke: false }), name: "Brush stroke" }); }, "This stroke could not be drawn.");
+    inTurn(async () => {
+      const pg = now();
+      const free = pg.objects.filter((x) => !x.hidden && !x.locked);
+      const mine = free.filter((x) => sel.has(x.id));
+      const on = (mine.length ? mine : free).filter(isShape);
+      const by = new Map<string, Obj[]>();
+      if (t === "knife") for (const [x, list] of await slice(on, line)) by.set(x, list);
+      else for (const [x, left] of await erase(on, line)) if (left !== on.find((y) => y.id === x)) by.set(x, left ? [left] : []);
+      if (!by.size) return setProblem(!on.length ? "Only shapes can be cut or rubbed out. Turn text into outlines first." : t === "knife" ? "Nothing was cut. The line has to go right across a filled shape." : undefined);
+      setProblem(undefined);
+      if (now() !== pg) return;
+      const d = swap(pg, by, mine.map((x) => x.id));
+      change(d.page);
+      if (mine.length || t === "knife") select(d.ids);
+    }, "These shapes could not be cut.");
+  }, [change, inTurn, prefs.tools, sel, select]);
+  const cut = useCallback((o: Obj, p: Pt) => {
+    if (o.kind !== "path") return setProblem("The scissors cut shapes and lines. Turn text into outlines first.");
+    const back = inverse(o.m);
+    const parts = cutAt(o.segs, atM(back, p.x, p.y));
+    if (!parts?.length) return;
+    const d = swap(now(), new Map([[o.id, parts.map((segs) => ({ ...o, id: newId(), segs }))]]));
+    change(d.page);
+    select(d.ids);
+  }, [change, select]);
+  const pick = useCallback((o: Obj | undefined, rgb: readonly number[] | undefined, give: boolean) => {
+    const pg = now();
+    const from = pg.objects.find((x) => sel.has(x.id));
+    if (give) { if (from && o && o !== from) change(mapIn(pg, new Set([o.id]), (x) => takeLook(from, x))); return; }
+    const plain = !o || (o.kind !== "path" && o.kind !== "text");
+    if (plain && !rgb) return;
+    const c: Paint | undefined = plain ? { cs: "cmyk", v: rgbToCmyk([...rgb!]).map((v) => Math.round(v * 100) / 100) } : undefined;
+    if (sel.size) return change(mapIn(pg, sel, (x) => (c ? setFill(x, c) : x.id === o!.id ? x : takeLook(o!, x))));
+    if (c) { style.current = { ...style.current, fill: c }; ink.current = c; } else { style.current = { fill: fillOf(o!), stroke: strokeOf(o!), w: o!.kind === "path" ? o!.look.w : style.current.w }; ink.current = fillOf(o!) ?? strokeOf(o!) ?? ink.current; }
+    setPicked((n) => n + 1);
+  }, [change, sel]);
+  const [picked, setPicked] = useState(0);
+  useEffect(() => setPicked(0), [tool, sel]);
+  const doBuild = useCallback((list: Region[], remove: boolean) => inTurn(async () => {
+    const pg = now();
+    const d = await build(pg, sel, list, remove);
+    if (now() !== pg) return;
+    change(d.page);
+    select(d.ids);
+  }, "These areas could not be joined."), [change, inTurn, sel, select]);
+  /** Where the gradient of the first chosen object that has one runs. */
+  const gradient = useMemo(() => {
+    const p = tool === "gradient" && page && engine ? page.objects.filter((o) => sel.has(o.id)).map((o) => engine.gradientOf(fillOf(o))).find(Boolean) : undefined;
+    return p && { ...gradientEnds(page!, p), stops: p.grad!.stops.map((s) => ({ at: s.at, css: inkCss(s.v) })) };
+  }, [tool, page, engine, sel]);
+  const runGradient = useCallback((a: Pt, b: Pt, done: boolean) => {
+    const [pg, e] = [now(), live.current?.engine];
+    if (!e || Math.hypot(b.x - a.x, b.y - a.y) < 0.01) return setTrial(undefined);
+    const pm = gradientMatrix(pg, a, b);
+    const next = mapIn(pg, sel, (o) => {
+      if (o.kind !== "path" && o.kind !== "text") return o;
+      const f = fillOf(o);
+      const own = e.gradientOf(f) ?? gradientOver(pg, [0, 0, 1, 1], (f && toCmyk(f, e)) ?? [0, 0, 0, 1], "linear");
+      return setFill(o, { ...own, pm });
+    });
+    if (done) { setTrial(undefined); change(next); } else setTrial({ of: pg, page: next });
+  }, [change, sel]);
+  const showTrial = useCallback((p: PageModel | undefined) => setTrial(p && { of: now(), page: p }), []);
+  const tried = trial && trial.of === page ? trial.page : undefined;
+  trying.current = !!tried;
+
+  const at0 = doc?.at ?? 0;
+  const studio = useMemo((): Studio | undefined => engine && {
+    outline: (texts) => outlineText(engine, at0, now(), texts),
+    shadow: (on, s) => shadowOf(engine, at0, now(), on, s),
+    trace: (o, how) => traceImage(engine, at0, now(), o, how),
+  }, [engine, at0]);
 
   /** Upright and unmirrored as seen on screen, starting at `p`. */
   const upright = (pg: PageModel, p: Pt): Mat => { const s = inverse(viewMatrix(pg)); return [s[0], s[1], -s[2], -s[3], p.x, p.y]; };
@@ -297,16 +397,38 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
     } catch { setProblem("This page could not be read."); }
   };
 
-  const copy = useCallback(() => { const l = live.current; if (l && sel.size) clipboard = { from: l.engine, objects: now().objects.filter((o) => sel.has(o.id)) }; }, [sel]);
+  const copy = useCallback(() => { const l = live.current; if (l && sel.size) clipboard = { from: l.engine, page: now(), objects: now().objects.filter((o) => sel.has(o.id)) }; }, [sel]);
   const paste = useCallback(() => {
     const l = live.current;
     if (!l || !clipboard) return;
-    if (clipboard.from !== l.engine) return setProblem("Copying between two drawings does not work yet. Export the other one, then add its PDF here with the image button.");
+    if (clipboard.from !== l.engine) {
+      const { from, page: pg, objects } = clipboard;
+      return inTurn(async () => {
+        const got = (await l.engine.place(await from.extract({ ...pg, objects }))).objects;
+        if (!got.length) throw new Error("Nothing was copied.");
+        // At the same place, or in the middle if that is off this page.
+        const [c, t] = [boxCentre(boundsOf(got)), now().trim];
+        const off = c.x < t[0] || c.x > t[2] || c.y < t[1] || c.y > t[3];
+        const mid = boxCentre(t);
+        const put = got.map((o) => ({ ...(off ? transform(o, move(mid.x - c.x, mid.y - c.y)) : o), groups: got.length > 1 ? o.groups : [] }));
+        change({ ...now(), objects: [...now().objects, ...put] });
+        select(put.map((o) => o.id), []);
+      }, "This could not be copied from the other drawing.");
+    }
     const c = duplicate({ ...now(), objects: clipboard.objects }, new Set(clipboard.objects.map((o) => o.id)), move(8, -8));
     const fresh = c.page.objects.slice(clipboard.objects.length);
     change({ ...now(), objects: [...now().objects, ...fresh] });
     select(fresh.map((o) => o.id), []);
-  }, [change, select]);
+  }, [change, inTurn, select]);
+  const copied = useCallback((ids: ReadonlySet<string>, t: Mat) => { lastCopy.current = { ids: [...ids].sort().join(), t }; }, []);
+  /** Once more, by the same step as the last copy if that is still what is chosen. */
+  const again = useCallback(() => {
+    const last = lastCopy.current;
+    const t = last && last.ids === [...sel].sort().join() ? last.t : move(8, -8);
+    const c = duplicate(now(), sel, t);
+    copied(c.ids, t);
+    apply({ page: c.page, ids: c.ids });
+  }, [apply, copied, sel]);
   const remove = useCallback(() => { const p = now(); change({ ...p, objects: p.objects.filter((o) => !sel.has(o.id)) }); select([]); }, [change, select, sel]);
 
   useEffect(() => {
@@ -329,7 +451,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
         if (!sel.size) return;
         if (k === "c" && !window.getSelection()?.toString()) { did(); return copy(); }
         if (k === "x") { did(); copy(); return remove(); }
-        if (k === "d") { did(); const c = duplicate(pg, sel, move(8, -8)); return apply({ page: c.page, ids: c.ids }); }
+        if (k === "d") { did(); return again(); }
         if (k === "g") { did(); return change(e.shiftKey ? ungroup(pg, sel, inside.length) : group(pg, sel, inside.length)); }
         if (e.code === "BracketRight") { did(); return change(reorder(pg, sel, e.shiftKey ? "front" : "forward")); }
         if (e.code === "BracketLeft") { did(); return change(reorder(pg, sel, e.shiftKey ? "back" : "backward")); }
@@ -365,15 +487,16 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       if (e.shiftKey && k === "r") { did(); return changePrefs({ rulers: !prefs.rulers }); }
       if (e.key === ";") { did(); return changePrefs({ guides: !prefs.guides }); }
       if (e.key === "'") { did(); return changePrefs({ grid: !prefs.grid }); }
-      const t = TOOLS.find((x) => x.key === k);
-      if (t && !e.shiftKey) { did(); setTool(t.id); }
+      if (k === "o" && !e.shiftKey) { did(); return changePrefs({ outline: !prefs.outline }); }
+      const t = (Object.keys(TOOLS) as Tool[]).find((x) => TOOLS[x].key === k);
+      if (t && !e.shiftKey) { did(); setTool(t); }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [apply, change, changePrefs, copy, enter, guide, inside, paste, penPoints, prefs, remove, rule, sel, select, step, tool]);
+  }, [again, change, changePrefs, copy, enter, guide, inside, paste, penPoints, prefs, remove, rule, sel, select, step, tool]);
 
   const rendered = useCallback(() => {
-    if (latest.current?.at !== 0) return;
+    if (latest.current?.at !== 0 || trying.current) return;
     const p = canvas.current?.picture();
     if (p) void savePreview(id, p).catch(() => undefined);
   }, [id]);
@@ -391,7 +514,10 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const measuring = tool === "measure" || tool === "protractor" ? tool : undefined;
   // The one tapped last; for a group, any object of it will do.
   const last = [...sel].findLast((x) => selectedOnPage.has(x));
-  const help = penPoints || (measuring && rule) ? undefined : tool === "pen" ? "Tap for corners, drag for curves. Tap the first point to close the shape." : HELP[tool];
+  const setOptions = (n: Partial<Prefs["tools"]>) => changePrefs({ tools: { ...prefs.tools, ...n } });
+  const need = tool === "gradient" && !selectedOnPage.size ? "Choose a shape or text first, then drag over it."
+    : tool === "builder" && page.objects.filter((o) => selectedOnPage.has(o.id) && o.kind === "path" && o.fill).length < 2 ? "Tap the shapes that overlap, one after the other."
+    : tool === "dropper" && !selectedOnPage.size ? (picked ? "New shapes will look like this." : "Tap something to draw new shapes with its look.") : undefined;
 
   return (
     <UnitContext value={prefs.unit}>
@@ -412,22 +538,23 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
         <div className="banner bad" role="alert"><span>{saveError ? "This drawing could not be saved on this device. Export it, or free up some space." : problem}</span>{!saveError && <button type="button" className="btn" onClick={() => setProblem(undefined)}>OK</button>}</div>
       )}
       <div className="toolbar" role="toolbar" aria-label="Tools">
-        {TOOLS.map((t) => <button key={t.id} type="button" className={`icon tool-${t.id}`} aria-pressed={tool === t.id} aria-label={t.name} title={`${t.name} (${t.key.toUpperCase()})`} onClick={() => setTool(t.id)}><Icon name={t.id} /></button>)}
+        <ToolButtons tool={tool} last={lastTool} onTool={setTool} />
         <IconButton icon="image" name="Add an image, SVG or PDF" onClick={() => { replacing.current = undefined; pictures.current?.click(); }} />
         <span className="tool-several"><IconButton icon="several" name="Select several" pressed={several} onClick={() => setSeveral(!several)} /></span>
       </div>
       <DrawCanvas ref={canvas} engine={engine} pageIndex={doc.at} page={page} tool={tool} sel={selectedOnPage} inside={inside} several={several} keepShape={keepShape} node={node} onNode={setNode}
         onSelect={select} onChange={change} onEnter={enter} onDrawn={drawn} onText={addText} onPen={setPenPoints} onRendered={rendered}
+        trial={tried} onStroke={stroke} onCut={cut} onPick={pick} onBuild={doBuild} gradient={gradient} onGradient={runGradient} onCopied={copied}
         prefs={prefs} rule={rule} onRule={setRule} guide={guide} onGuide={chooseGuide} onCorner={() => { setTool("select"); select([]); show("props"); setTimeout(() => document.getElementById("measurements")?.scrollIntoView({ block: "start" })); }} />
-      {(help || penPoints > 0 || inside.length > 0) && (
-        <div className="draw-help">
-          {penPoints > 0 ? <>
-            <button type="button" className="btn primary" disabled={penPoints < 2} onClick={() => canvas.current?.finishPen()}>Finish</button>
-            <button type="button" className="btn" onClick={() => canvas.current?.dropPenPoint()}>Remove last point</button>
-            <button type="button" className="btn" onClick={() => canvas.current?.cancelPen()}>Cancel</button>
-          </> : help ? <span>{help}</span> : <><span>Inside a group</span><button type="button" className="btn" onClick={() => select([], [])}>Leave</button></>}
-        </div>
-      )}
+      <div className={`draw-help${(tool === "select" || tool === "hand") && !inside.length ? " idle" : ""}`}>
+        {penPoints > 0 ? <>
+          <button type="button" className="btn primary" disabled={penPoints < 2} onClick={() => canvas.current?.finishPen()}>Finish</button>
+          <button type="button" className="btn" onClick={() => canvas.current?.dropPenPoint()}>Remove last point</button>
+          <button type="button" className="btn" onClick={() => canvas.current?.cancelPen()}>Cancel</button>
+        </> : tool !== "select" && tool !== "hand" ? <ToolSettings tool={tool} o={prefs.tools} onOptions={setOptions} onTool={setTool} short={!!measuring && !!rule}>{need && <span className="tip">{need}</span>}</ToolSettings>
+          : !inside.length ? <span className="tip">{tool === "hand" ? "Drag to move the view." : "Click something to change it, or drag around several things. Double-click to edit text or go into a group."}</span>
+          : <><span>Inside a group</span><button type="button" className="btn" onClick={() => select([], [])}>Leave</button></>}
+      </div>
       <div className="tabs">
         <div className="tablist" role="tablist" aria-label="Drawing">
           <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => choose("props")}>{measuring ? "Measure" : selectedOnPage.size ? "Properties" : "Page"}</button>
@@ -442,14 +569,14 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
         {tab === "props" && !measuring && !selectedOnPage.size && <PagePanel page={page} engine={engine} prefs={prefs} onPrefs={changePrefs} guide={guide} onGuide={chooseGuide} onPage={change} />}
         {tab === "props" && !measuring && selectedOnPage.size > 0 && <Properties engine={engine} page={page} sel={selectedOnPage} depth={inside.length} typing={typing} keepShape={keepShape} onKeepShape={setKeepShape} node={node} onNode={setNode} apply={apply} select={select}
           onReplaceImage={(x) => { replacing.current = x; pictures.current?.click(); }} onAddFont={() => fontFile.current?.click()} onProblem={setProblem}
-          pin={pin} onPin={setPin} arrange={arrange} onArrange={setArrange} last={last} ink={(g) => canvas.current?.ink(g) ?? Promise.resolve([])} />}
+          pin={pin} onPin={setPin} arrange={arrange} onArrange={setArrange} last={last} ink={(g) => canvas.current?.ink(g) ?? Promise.resolve([])} studio={studio!} onTrial={showTrial} onTool={setTool} />}
         {tab === "objects" && <ObjectsPanel engine={engine} page={page} sel={selectedOnPage} inside={inside} onSelect={select} onChange={change} />}
         {tab === "checks" && <ChecksPanel checks={checks} onShow={(c) => { setTool("select"); select(c.ids, []); }} onFix={(f) => change(f(now()))} />}
       </section>
       <input ref={pictures} type="file" hidden data-testid="picture-file" accept="image/*,.svg,.pdf,.ai,application/pdf" onChange={(e) => { void addFiles(e.target.files?.[0]); e.target.value = ""; }} />
       <input ref={fontFile} type="file" hidden data-testid="font-file" accept=".ttf,.otf,font/ttf,font/otf" onChange={(e) => { void addFont(e.target.files?.[0]); e.target.value = ""; }} />
       {exporting && checks && (
-        <DrawExport drawing={live.current!.drawing} checks={checks} pages={doc.pages.length} make={() => engine.export(doc.pages.map((p) => p ?? undefined), title)} onClose={() => setExporting(false)}
+        <DrawExport drawing={live.current!.drawing} checks={checks} pages={doc.pages.length} make={() => engine.export(doc.pages.map((p) => p ?? undefined), title)} picture={(dpi, clear) => pagePicture(engine, doc.at, page, dpi, clear)} onClose={() => setExporting(false)}
           onExported={(r) => { const l = live.current; if (l) { live.current = { ...l, drawing: { ...l.drawing, exports: [r, ...l.drawing.exports].slice(0, 50) } }; pending.current = true; void flush(); } }} />
       )}
     </div>

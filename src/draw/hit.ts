@@ -16,6 +16,7 @@ function inQuad(q: readonly Pt[], p: Pt): boolean {
   }
   return true;
 }
+export const inSegs = (segs: readonly Seg[], p: Pt) => pen().isPointInPath(path2d(segs), p.x, p.y);
 const inClip = (c: Clip, p: Pt) => pen().isPointInPath(path2d(c.segs), p.x, p.y, c.eo ? "evenodd" : "nonzero");
 
 /** Is this point on the object? `reach` is how far off still counts, in points. */

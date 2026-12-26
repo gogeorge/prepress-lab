@@ -1,11 +1,11 @@
 import fontkit from "@pdf-lib/fontkit";
 import { MANROPE, prettyFont, type FontSource } from "./text";
 import { EncryptedPDFError, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObject, PDFObjectCopier, PDFRawStream, PDFRef, PDFStream, type PDFPage } from "pdf-lib";
-import { isTrue, readSpace, type Space } from "./colour";
+import { isTrue, readShading, readSpace, type Space } from "./colour";
 import { addedFont, nameText, readFont, streamBytes, type FontInfo } from "./fonts";
 import { hexOf, isArray, isName, isString, num, readOps, write } from "./lexer";
 import {
-  advance, asRect, boundsOf, bounds, boxCorners, contains, EMPTY, grow, I, intersect, inverse, isEmpty, isIdentity, LOOK, mapSegs, meanScale, move, mul, newId, pointsBox, rectSegs, segsBox, strokeWidth, textWidth, uniformScale, union,
+  advance, alongPath, asRect, boundsOf, bounds, boxCorners, contains, EMPTY, grow, I, intersect, inverse, isEmpty, isIdentity, LOOK, mapSegs, meanScale, move, mul, newId, pointsBox, rectSegs, segsBox, strokeWidth, textWidth, uniformScale, union,
   type Box, type Clip, type FormObj, type Glyph, type GsRef, type ImageObj, type Look, type Mat, type Obj, type Op, type Operand, type PageModel, type Paint, type PathObj, type RawObj, type Run, type Seg, type TextObj,
 } from "./model";
 
@@ -84,13 +84,16 @@ export class Engine implements FontSource {
     const n = d instanceof PDFDict ? nameText(d.lookup(N("Name"))) : undefined;
     return n || "Layer";
   }
-  imageSize(key: string): { w: number; h: number; space: string; mask: boolean } | undefined {
+  imageSize(key: string): { w: number; h: number; space: string; mask: boolean; soft: boolean } | undefined {
     const s = this.lookup(key);
     if (!(s instanceof PDFStream)) return undefined;
     const v = (k: string) => { const x = s.dict.lookup(N(k)); return x instanceof PDFNumber ? x.asNumber() : 0; };
     const cs = s.dict.lookup(N("ColorSpace"));
     const named = cs instanceof PDFName ? cs.decodeText() : cs instanceof PDFArray ? (() => { const sp = readSpace(cs, this.doc.context); return sp.like ? `Device${sp.like === "gray" ? "Gray" : sp.like.toUpperCase()}` : nameText(cs.lookup(0)) === "Indexed" ? (nameText(cs.lookup(1)) ?? "") : ""; })() : "";
-    return { w: v("Width"), h: v("Height"), space: named, mask: isTrue(s.dict.lookup(N("ImageMask"))) };
+    const soft = s.dict.lookup(N("SMask"));
+    // A shadow is one dot of colour under a finer mask.
+    const fine = (k: string) => { const x = soft instanceof PDFStream ? soft.dict.lookup(N(k)) : undefined; return x instanceof PDFNumber && v("Width") * v("Height") === 1 ? x.asNumber() : 0; };
+    return { w: Math.max(v("Width"), fine("Width")), h: Math.max(v("Height"), fine("Height")), space: named, mask: isTrue(s.dict.lookup(N("ImageMask"))), soft: fine("Width") > 0 };
   }
   gsInfo(key: string): GsInfo {
     let g = this.states.get(key);
@@ -493,7 +496,7 @@ export class Engine implements FontSource {
     const ctx = this.doc.context;
     const resources = ctx.obj({}) as PDFDict;
     const names = new Map<string, string>();
-    const res = (category: string, key: string): string => {
+    const res = (category: string, key: string, own?: () => PDFObject): string => {
       const id = `${category} ${key}`;
       let name = names.get(id);
       if (!name) {
@@ -501,7 +504,7 @@ export class Engine implements FontSource {
         names.set(id, name);
         let d = resources.lookup(N(category));
         if (!(d instanceof PDFDict)) resources.set(N(category), (d = ctx.obj({}) as PDFDict));
-        (d as PDFDict).set(N(name), this.ref(key));
+        (d as PDFDict).set(N(name), own ? own() : this.ref(key));
       }
       return name;
     };
@@ -522,6 +525,8 @@ export class Engine implements FontSource {
       if (p.cs === "rgb") return `${nums(p.v)} ${up("rg")}`;
       if (p.cs === "cmyk") return `${nums(p.v)} ${up("k")}`;
       if (p.cs === "pattern") return p.pattern ? `/${p.res ? res("ColorSpace", p.res) : "Pattern"} ${up("cs")} ${nums(p.v)} /${res("Pattern", this.movedPattern(p.pattern, p.pm ?? I))} ${up("scn")}` : "";
+      // Written into the page itself, so that trying out colours leaves nothing behind in the file.
+      if (p.cs === "gradient") return `/Pattern ${up("cs")} /${res("Pattern", JSON.stringify([p.grad, p.pm]), () => this.gradientObject(p))} ${up("scn")}`;
       return `/${res("ColorSpace", p.res!)} ${up("cs")} ${nums(p.v)} ${up("scn")}`;
     };
     const matrix = (m: Mat) => `${nums(m)} cm`;
@@ -563,9 +568,10 @@ export class Engine implements FontSource {
           }
           break;
         case "text": {
-          out.push("BT", `${nums(o.m)} Tm`);
+          const ink = { fill: o.tr !== 1, stroke: o.tr === 1 || o.tr === 2, paint };
+          out.push("BT", ...(o.along ? [] : [`${nums(o.m)} Tm`]));
           if (o.tr) out.push(`${o.tr} Tr`);
-          out.push(...this.showRuns(o.runs, res, { fill: o.tr !== 1, stroke: o.tr === 1 || o.tr === 2, paint }));
+          if (o.along) { for (const { r, g, m } of alongPath(o)) if (g.c) out.push(`${nums(mul(m, o.m))} Tm`, ...this.showRuns([{ ...r, glyphs: [{ c: g.c, u: g.u, w: g.w }] }], res, ink)); } else out.push(...this.showRuns(o.runs, res, ink));
           out.push("ET");
           break;
         }
@@ -607,6 +613,60 @@ export class Engine implements FontSource {
   }
   private effectState(alpha?: number, blend?: string, overprint?: boolean): string {
     return this.once(`gs ${alpha} ${blend} ${overprint}`, () => this.doc.context.obj({ Type: "ExtGState", ...(alpha === undefined ? {} : { ca: alpha, CA: alpha }), ...(blend === undefined ? {} : { BM: blend }), ...(overprint === undefined ? {} : { OP: overprint, op: overprint, OPM: overprint ? 1 : 0 }) }));
+  }
+  private gradientObject(p: Paint): PDFObject {
+    const { kind, stops } = p.grad!;
+    const list = stops.length > 1 ? stops : [{ at: 0, v: stops[0]?.v ?? [0, 0, 0, 1] }, { at: 1, v: stops[0]?.v ?? [0, 0, 0, 1] }];
+    // Before the first stop and after the last the colour goes on.
+    const all = [...(list[0]!.at > 1e-4 ? [{ at: 0, v: list[0]!.v }] : []), ...list, ...(list.at(-1)!.at < 1 - 1e-4 ? [{ at: 1, v: list.at(-1)!.v }] : [])].map((s, i, l) => ({ v: s.v, at: i === 0 ? 0 : i === l.length - 1 ? 1 : s.at }));
+    // Two stops at one place are a hard edge; the file wants them a hair apart.
+    for (let i = 1; i < all.length - 1; i++) all[i]!.at = Math.min(1 - 1e-4 * (all.length - 1 - i), Math.max(all[i]!.at, all[i - 1]!.at + 1e-4));
+    const part = (i: number) => ({ FunctionType: 2, Domain: [0, 1], C0: [...all[i]!.v], C1: [...all[i + 1]!.v], N: 1 });
+    const n = all.length - 1;
+    const Function = n === 1 ? part(0) : { FunctionType: 3, Domain: [0, 1], Functions: Array.from({ length: n }, (_, i) => part(i)), Bounds: all.slice(1, -1).map((s) => s.at), Encode: Array.from({ length: n }, () => [0, 1]).flat() };
+    return this.doc.context.obj({ Type: "Pattern", PatternType: 2, Matrix: [...(p.pm ?? I)], Shading: { ShadingType: kind === "radial" ? 3 : 2, ColorSpace: "DeviceCMYK", Coords: kind === "radial" ? [0, 0, 0, 0, 0, 1] : [0, 0, 1, 0], Function, Extend: [true, true] } } as never);
+  }
+  private readonly asGradient = new Map<string, Paint | undefined>();
+  /** A gradient that came with the file, in a form that can be edited here. */
+  gradientOf(p: Paint | undefined): Paint | undefined {
+    if (!p || p.cs === "gradient") return p;
+    if (p.cs !== "pattern" || !p.pattern) return undefined;
+    if (!this.asGradient.has(p.pattern)) {
+      const o = this.lookup(p.pattern);
+      const d = o instanceof PDFDict ? o : undefined;
+      const old = d?.lookup(N("Matrix"));
+      const got = d && !d.has(N("ExtGState")) ? readShading(d.lookup(N("Shading")), this.doc.context) : undefined;
+      this.asGradient.set(p.pattern, got && { cs: "gradient", v: [], grad: got.grad, pm: mul(got.m, old instanceof PDFArray ? (old.asArray().map((_, i) => (old.lookup(i) as PDFNumber).asNumber()) as unknown as Mat) : I) });
+    }
+    const g = this.asGradient.get(p.pattern);
+    return g && { ...g, pm: mul(g.pm!, p.pm ?? I) };
+  }
+  /** Gradients painted straight into a mask, the way Illustrator writes them, as the shape of that mask with a gradient fill. */
+  shapeOfGradient(o: Obj): PathObj | undefined {
+    const [op, ...more] = o.kind === "raw" ? o.ops : [];
+    const a = op?.a[0];
+    const clip = o.clips.at(-1);
+    if (o.kind !== "raw" || op?.op !== "sh" || more.length || !clip || clip.text || !a || typeof a !== "object" || !("k" in a)) return undefined;
+    const got = readShading(this.lookup(a.k), this.doc.context);
+    if (!got) return undefined;
+    const { ops: _o, box: _b, what: _w, ...base } = o;
+    return { ...base, kind: "path", m: I, clips: o.clips.slice(0, -1), segs: clip.segs, fill: clip.eo ? "eo" : "nz", stroke: false, look: { ...o.look, fill: { cs: "gradient", v: [], grad: got.grad, pm: mul(got.m, o.m) } } };
+  }
+  /** One colour that shows as strongly as `alpha` says, dot by dot: a soft shadow. */
+  addSoft(cmyk: readonly number[], alpha: Uint8Array, w: number, h: number): string {
+    const ctx = this.doc.context;
+    const mask = ctx.register(ctx.flateStream(alpha, { Type: "XObject", Subtype: "Image", Width: w, Height: h, ColorSpace: "DeviceGray", BitsPerComponent: 8 }));
+    const ink = new Uint8Array(cmyk.map((v) => Math.round(v * 255)));
+    this.version++;
+    return ctx.register(ctx.stream(ink, { Type: "XObject", Subtype: "Image", Width: 1, Height: 1, ColorSpace: "DeviceCMYK", BitsPerComponent: 8, SMask: mask })).toString();
+  }
+  /** These objects as a small file of their own, to take them to another drawing. */
+  async extract(page: PageModel): Promise<Uint8Array> {
+    const e = await Engine.open(await this.store());
+    for (let i = e.pageCount - 1; i > 0; i--) e.doc.removePage(i);
+    e.put(0, { ...page, rotate: 0 }, true);
+    e.sweep();
+    return e.doc.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false });
   }
   /** A pattern sits on the page, not on the object, so an object that moves takes a moved copy along. */
   private movedPattern(key: string, m: Mat): string {

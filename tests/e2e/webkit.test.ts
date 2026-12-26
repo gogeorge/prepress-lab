@@ -149,4 +149,32 @@ describe.skipIf(!existsSync(DRIVER))("Safari's engine", () => {
     expect(text).toContain("Hello from WebKit");
     expect(text).toContain("Cremă de alune țară лешници φουντούκια");
   });
+
+  it("turns text into outlines and casts a shadow", async () => {
+    const pdf = readFileSync("tests/pdf/artwork.pdf").toString("base64");
+    const got = (await run(`
+      const wait = async (f) => { for (let i = 0; i < 400; i++) { const v = f(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); } throw new Error("Timed out: " + f + document.querySelector("[role=alert]")?.textContent); };
+      const button = (t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === t && !b.disabled);
+      location.hash = "/";
+      const input = await wait(() => document.querySelector("[data-testid=pdf-file]"));
+      const dt = new DataTransfer();
+      dt.items.add(new File([Uint8Array.from(atob("${pdf}"), (c) => c.charCodeAt(0))], "b.pdf", { type: "application/pdf" }));
+      input.files = dt.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await wait(() => document.querySelector(".draw-layer canvas"));
+      (await wait(() => button("Objects"))).click();
+      (await wait(() => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Hello")))).click();
+      (await wait(() => button("Properties"))).click();
+      (await wait(() => button("Path"))).click();
+      (await wait(() => button("Turn text into outlines"))).click();
+      await wait(() => !document.querySelector(".text-fields") && document.querySelector(".mark-on > *"));
+      const letters = document.querySelector(".mark-on path").getAttribute("d").split("M").length - 1;
+      (await wait(() => button("Drop shadow"))).click();
+      (await wait(() => button("Add shadow"))).click();
+      await wait(() => button("Update shadow"));
+      return { letters, alert: document.querySelector("[role=alert]")?.textContent ?? "" };
+    `)) as { letters: number; alert: string };
+    expect(got.alert).toBe("");
+    expect(got.letters).toBeGreaterThan(4);
+  });
 });

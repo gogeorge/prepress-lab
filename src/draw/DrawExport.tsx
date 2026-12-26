@@ -4,12 +4,15 @@ import { canShare, download, share } from "../export/exportLabel";
 import { Sheet } from "../ui/Sheet";
 import type { Check } from "./edits";
 
-export function DrawExport({ drawing, checks, pages, make, onClose, onExported }: {
-  drawing: Drawing; checks: Check[]; pages: number; make: () => Promise<Uint8Array>; onClose: () => void; onExported: (r: Drawing["exports"][number]) => void;
+export function DrawExport({ drawing, checks, pages, make, picture, onClose, onExported }: {
+  drawing: Drawing; checks: Check[]; pages: number; make: () => Promise<Uint8Array>; picture: (dpi: number, clear: boolean) => Promise<Blob>; onClose: () => void; onExported: (r: Drawing["exports"][number]) => void;
 }) {
   const errors = checks.filter((c) => c.level === "error").length;
   const warnings = checks.filter((c) => c.level === "warn").length;
-  const [proof, setProof] = useState(false);
+  const [kind, setKind] = useState<"print" | "proof" | "png">("print");
+  const proof = kind !== "print";
+  const [dpi, setDpi] = useState(300);
+  const [clear, setClear] = useState(false);
   const [reviewer, setReviewer] = useState("");
   const [read, setRead] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -22,10 +25,10 @@ export function DrawExport({ drawing, checks, pages, make, onClose, onExported }
     setBusy(true);
     setProblem(undefined);
     try {
-      const bytes = await make();
+      const data = kind === "png" ? await picture(dpi, clear) : ((await make()) as Uint8Array<ArrayBuffer>);
       const [w, h] = drawing.sizeMm;
       const base = drawing.title.normalize("NFC").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-").trim().slice(0, 80) || "Drawing";
-      const f = new File([bytes as Uint8Array<ArrayBuffer>], `${base} ${w}x${h}${proof ? "-proof" : ""}.pdf`, { type: "application/pdf" });
+      const f = kind === "png" ? new File([data], `${base} ${w}x${h}.png`, { type: "image/png" }) : new File([data], `${base} ${w}x${h}${proof ? "-proof" : ""}.pdf`, { type: "application/pdf" });
       setMade(f);
       if (!proof) {
         onExported({ at: new Date().toISOString(), by: reviewer.trim(), file: f.name });
@@ -43,10 +46,10 @@ export function DrawExport({ drawing, checks, pages, make, onClose, onExported }
       <Sheet title="Your file is ready" onClose={onClose}>
         <div ref={result} tabIndex={-1} className="stack" data-testid="export-done">
           <p className="filename">{made.name}</p>
-          <p className="muted">{Math.max(1, Math.round(made.size / 1024))} kB{pages > 1 ? `, ${pages} pages` : ""}. Text and shapes can still be edited in Illustrator.</p>
+          <p className="muted">{Math.max(1, Math.round(made.size / 1024))} kB{made.type === "image/png" ? ". A picture in screen colours, not for print." : `${pages > 1 ? `, ${pages} pages` : ""}. Text and shapes can still be edited in Illustrator.`}</p>
           <div className="row">
             {canShare(made) && <button type="button" className="btn primary" onClick={() => void share(made).catch(() => setProblem("The share sheet could not open. Save the file instead."))}>Share</button>}
-            <button type="button" className={canShare(made) ? "btn" : "btn primary"} onClick={() => download(made)}>Save PDF</button>
+            <button type="button" className={canShare(made) ? "btn" : "btn primary"} onClick={() => download(made)}>{made.type === "image/png" ? "Save picture" : "Save PDF"}</button>
           </div>
           {problem && <p className="bad" role="alert">{problem}</p>}
           {legal}
@@ -57,10 +60,15 @@ export function DrawExport({ drawing, checks, pages, make, onClose, onExported }
     <Sheet title="Export" onClose={onClose}>
       <div className="stack">
         <div className="choices" role="radiogroup" aria-label="What is the file for?">
-          <label className="choice"><input type="radio" name="kind" checked={!proof} onChange={() => setProof(false)} /><span><strong>For the printer</strong><span className="muted">The colours, spot inks and fonts in the file are kept.</span></span></label>
-          <label className="choice"><input type="radio" name="kind" checked={proof} onChange={() => setProof(true)} /><span><strong>Proof</strong><span className="muted">The same file, marked as a proof in its name. No sign-off needed.</span></span></label>
+          <label className="choice"><input type="radio" name="kind" checked={kind === "print"} onChange={() => setKind("print")} /><span><strong>For the printer</strong><span className="muted">The colours, spot inks and fonts in the file are kept.</span></span></label>
+          <label className="choice"><input type="radio" name="kind" checked={kind === "proof"} onChange={() => setKind("proof")} /><span><strong>Proof</strong><span className="muted">The same file, marked as a proof in its name. No sign-off needed.</span></span></label>
+          <label className="choice"><input type="radio" name="kind" checked={kind === "png"} onChange={() => setKind("png")} /><span><strong>Picture (PNG)</strong><span className="muted">{pages > 1 ? "This page" : "The page"} as cut, for a website or a message. No sign-off needed.</span></span></label>
         </div>
         {(errors > 0 || warnings > 0) && <p className={errors ? "bad" : "muted"}>{errors > 0 && `${errors} to fix`}{errors > 0 && warnings > 0 && ", "}{warnings > 0 && `${warnings} to look at`} under Checks on this page.</p>}
+        {kind === "png" && <div className="grid">
+          <label><span className="cell-name">Dots per inch</span><select value={dpi} onChange={(e) => setDpi(Number(e.target.value))}>{[72, 150, 300, 600].map((d) => <option key={d} value={d}>{d}</option>)}</select></label>
+          <label className="check over"><input type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)} /><span>Without a white background</span></label>
+        </div>}
         {!proof && <>
           <label className="field-tag"><span className="field-name">Who checked this label?</span>
             <input value={reviewer} autoComplete="name" onChange={(e) => setReviewer(e.target.value)} placeholder="Full name" />
@@ -68,7 +76,7 @@ export function DrawExport({ drawing, checks, pages, make, onClose, onExported }
           <label className="check"><input type="checkbox" checked={read} onChange={(e) => setRead(e.target.checked)} /><span>I read the whole label. I know that the studio did not check it against food rules.</span></label>
         </>}
         {problem && <p className="bad" role="alert">{problem}</p>}
-        <button type="button" className="btn primary" disabled={busy || (!proof && !(reviewer.trim().length > 1 && read))} onClick={() => void run()}>{busy ? "Making the PDF…" : "Make PDF"}</button>
+        <button type="button" className="btn primary" disabled={busy || (!proof && !(reviewer.trim().length > 1 && read))} onClick={() => void run()}>{kind === "png" ? (busy ? "Making the picture…" : "Make picture") : busy ? "Making the PDF…" : "Make PDF"}</button>
         {proof && legal}
       </div>
     </Sheet>

@@ -1,5 +1,5 @@
 import type { FontInfo } from "./fonts";
-import { advance, inverse, move, mul, newId, textOf, textWidth, type Anchor, type Glyph, type Obj, type Run, type TextObj } from "./model";
+import { advance, at, bounds, inverse, mapSegs, move, mul, newId, textOf, textWidth, trackOf, type Anchor, type Glyph, type Mat, type Obj, type Run, type Seg, type TextObj } from "./model";
 
 /** The studio's own font, whole. The names are the ones in the files. */
 export const MANROPE = [{ name: "Manrope-Regular", file: "Manrope-Regular.ttf" }, { name: "Manrope-SemiBold", file: "Manrope-SemiBold.ttf" }, { name: "Manrope-Bold", file: "Manrope-Bold.ttf" }];
@@ -42,6 +42,8 @@ const tidy = (runs: Run[]): Run[] => {
 
 /** Keeps the chosen end of the line, or its middle, where it was. */
 export function anchored(before: TextObj, after: TextObj): TextObj {
+  // On a path the anchor is a place on that path, and stays there by itself.
+  if (before.along) return after;
   const d = textWidth(before) - textWidth(after);
   const by = { start: 0, middle: d / 2, end: d }[before.anchor ?? "start"];
   return by ? { ...after, m: mul(move(by, 0), after.m) } : after;
@@ -78,7 +80,47 @@ export function setSize(o: TextObj, size: number): TextObj {
 }
 /** Letter spacing, in thousandths of the size. */
 export const setTracking = (o: TextObj, v: number): TextObj => anchored(o, { ...o, runs: o.runs.map((r) => ({ ...r, tc: (v / 1000) * r.size })) });
-export const setAnchor = (o: TextObj, anchor: Anchor): TextObj => ({ ...o, anchor });
+export const setAnchor = (o: TextObj, anchor: Anchor): TextObj => {
+  if (!o.along) return { ...o, anchor };
+  // The letters stay where they are; only the point they grow from changes.
+  const k = { start: 0, middle: 0.5, end: 1 };
+  return { ...o, anchor, along: { ...o.along, start: o.along.start + (k[anchor] - k[o.anchor ?? "start"]) * textWidth(o) } };
+};
+
+export type Case = "upper" | "lower" | "title" | "sentence";
+export const inCase = (s: string, to: Case): string =>
+  to === "upper" ? s.toLocaleUpperCase() : to === "lower" ? s.toLocaleLowerCase()
+  : to === "title" ? s.toLocaleLowerCase().replace(/(^|[\s\-–—/(„“"«])(\p{L})/gu, (_, a: string, b: string) => a + b.toLocaleUpperCase())
+  : s.toLocaleLowerCase().replace(/(^\s*|[.!?]\s+|\n)(\p{L})/gu, (_, a: string, b: string) => a + b.toLocaleUpperCase());
+/** How often `find` stands in a line. */
+export const countIn = (s: string, find: string, exact: boolean): number => (find ? (exact ? s : s.toLocaleLowerCase()).split(exact ? find : find.toLocaleLowerCase()).length - 1 : 0);
+export function replaceIn(o: TextObj, find: string, by: string, exact: boolean, fonts: FontSource): TextObj {
+  const s = textOf(o);
+  const [hay, needle] = exact ? [s, find] : [s.toLocaleLowerCase(), find.toLocaleLowerCase()];
+  // From the end, so earlier places keep their position; each keeps the style around it.
+  let out = o;
+  for (let i = hay.lastIndexOf(needle); i >= 0; i = i ? hay.lastIndexOf(needle, i - 1) : -1) {
+    const now = textOf(out);
+    out = setText(out, now.slice(0, i) + by + now.slice(i + needle.length), fonts);
+  }
+  return out;
+}
+
+/** Sets a line of text on a path, both on the page. `middle` puts it at the middle, or on top of a closed outline. */
+export function putOnPath(o: TextObj, segs: readonly Seg[], seen: Mat): TextObj {
+  const back = inverse(o.m);
+  const { block: _b, ...line } = o;
+  const along = { segs: mapSegs(segs, back), start: 0, rise: 0 };
+  const t = trackOf(along);
+  let start = t.length / 2;
+  if (t.closed) {
+    const S = mul(o.m, seen);
+    let top = Infinity;
+    for (let i = 0; i < 400; i++) { const s = (i / 400) * t.length; const { p } = t.at(s); const y = at(S, p.x, p.y).y; if (y < top - 1e-6) { top = y; start = s; } }
+  }
+  return { ...line, anchor: "middle", along: { ...along, start } };
+}
+export const offPath = (o: TextObj): TextObj => { if (!o.along) return o; const b = bounds(o); const { along: _a, ...line } = o; const l = bounds(line as TextObj); return { ...line, m: mul(o.m, move((b[0] + b[2] - l[0] - l[2]) / 2, (b[1] + b[3] - l[1] - l[3]) / 2)) } as TextObj; };
 /** One line of new text. */
 export function textRun(text: string, font: FontInfo, size: number, style: Pick<Run, "fill" | "stroke">, fonts: FontSource): Run[] {
   return set(text, { font: font.key, size, tc: 0, tw: 0, tz: 1, ...style, glyphs: [] }, fonts);
@@ -92,7 +134,7 @@ const isSpace = (g: Glyph) => /^\s$/.test(g.u);
 /** Lines of text that can be edited as one: the same direction, one under the other. */
 export function asBlock(lines: readonly TextObj[]): { lines: TextObj[]; line: TextObj; w: number | null; lead: number } | undefined {
   const first = lines[0];
-  if (!first) return undefined;
+  if (!first || (lines.length > 1 && lines.some((l) => l.along))) return undefined;
   const back = inverse(first.m);
   const placed = lines.map((o) => ({ o, rel: mul(o.m, back) }));
   if (placed.some(({ rel: r }) => Math.abs(r[1]) > 1e-3 * r[0] || Math.abs(r[2]) > 1e-3 * r[0] || Math.abs(r[3] - r[0]) > 2e-3 * r[0] || !(r[0] > 0.2 && r[0] < 5))) return undefined;
@@ -136,12 +178,13 @@ function alignmentOf(lines: ReadonlyArray<{ x: number; w: number }>, near: numbe
 }
 /** The lines that read on from this one, above and below, set the same way. */
 export function paragraphAround(objects: readonly Obj[], o: TextObj): TextObj[] {
+  if (o.along) return [o];
   if (o.block && o.groups.length) { const g = o.groups.at(-1); const own = objects.filter((x): x is TextObj => x.kind === "text" && x.groups.at(-1) === g && !!x.block); if (asBlock(own)) return own; }
   const key = (t: TextObj) => t.groups.join();
   const back = inverse(o.m);
   const size = Math.max(...o.runs.map((r) => r.size));
   const place = (t: TextObj) => { const r = mul(t.m, back); const s = Math.max(...t.runs.map((x) => x.size)) * r[0]; return { t, x: r[4], y: r[5], w: textWidth(t) * r[0], s, straight: Math.abs(r[1]) < 1e-3 * r[0] && Math.abs(r[2]) < 1e-3 * r[0] }; };
-  const all = objects.filter((x): x is TextObj => x.kind === "text" && !x.hidden && !x.locked && key(x) === key(o)).map(place).filter((p) => p.straight && Math.abs(p.s - size) < 0.03 * size);
+  const all = objects.filter((x): x is TextObj => x.kind === "text" && !x.hidden && !x.locked && !x.along && key(x) === key(o)).map(place).filter((p) => p.straight && Math.abs(p.s - size) < 0.03 * size);
   const out = [place(o)];
   let lead: number | undefined;
   for (const dir of [-1, 1]) {
@@ -171,6 +214,7 @@ export const blockText = (lines: readonly TextObj[]): string | undefined => { co
  * whatever refers to them still does.
  */
 export function reflow(lines: readonly TextObj[], change: (line: TextObj) => TextObj, o: { width?: number | null; lead?: number } = {}): TextObj[] | undefined {
+  if (lines.length === 1 && lines[0]!.along) return [change(lines[0]!)];
   const b = asBlock(lines);
   if (!b) return undefined;
   const anchor = b.line.anchor ?? "start";

@@ -7,19 +7,20 @@ import { prettyFont } from "./text";
 /** Any colour as CMYK: exact for black and CMYK, arithmetic for RGB. */
 export function toCmyk(p: Paint, engine: Engine): number[] | undefined {
   const like = likeOf(p, engine.space);
+  if (p.grad) return [...(p.grad.stops[0]?.v ?? [0, 0, 0, 1])];
   if (like === "gray") return [0, 0, 0, Math.round((1 - p.v[0]!) * 1000) / 1000];
   if (like === "cmyk") return [...p.v];
   if (like === "rgb") return rgbToCmyk(p.v);
   if (p.cs === "res") { const s = engine.space(p.res!); if (s.kind === "spot" && s.cmyk) return s.cmyk.map((x) => x * (p.v[0] ?? 1)); }
   return undefined;
 }
-export const samePaint = (a: Paint | undefined, b: Paint | undefined) => a === b || (!!a && !!b && a.cs === b.cs && a.res === b.res && a.pattern === b.pattern && a.v.length === b.v.length && a.v.every((v, i) => Math.abs(v - b.v[i]!) < 0.002));
+export const samePaint = (a: Paint | undefined, b: Paint | undefined) => a === b || (!!a && !!b && a.cs === b.cs && a.res === b.res && a.pattern === b.pattern && (a.grad === b.grad || JSON.stringify(a.grad) === JSON.stringify(b.grad)) && a.v.length === b.v.length && a.v.every((v, i) => Math.abs(v - b.v[i]!) < 0.002));
 
 /** The colours on a page, most used first. */
 export function swatches(page: PageModel): Paint[] {
   const seen = new Map<string, { p: Paint; n: number }>();
   const add = (p: Paint | undefined) => {
-    if (!p || p.cs === "pattern") return;
+    if (!p || p.cs === "pattern" || p.cs === "gradient") return;
     const k = `${p.cs} ${p.res ?? ""} ${p.v.map((v) => v.toFixed(3)).join()}`;
     const had = seen.get(k);
     if (had) had.n++; else seen.set(k, { p, n: 1 });
@@ -64,7 +65,8 @@ export function resizePage(page: PageModel, wPt: number, hPt: number, bleedPt: n
 export function resolution(o: Obj, engine: Engine): number | undefined {
   if (o.kind !== "image") return undefined;
   const s = engine.imageSize(o.xobj);
-  if (!s?.w || !s.h) return undefined;
+  // A blur has no dots to see.
+  if (!s?.w || !s.h || s.soft) return undefined;
   return Math.round(Math.min(s.w / Math.hypot(o.m[0], o.m[1]), s.h / Math.hypot(o.m[2], o.m[3])) * 72);
 }
 
@@ -86,7 +88,7 @@ export function checkPage(page: PageModel, engine: Engine): Check[] {
   const seen = page.objects.filter((o) => !o.hidden);
   const add = (id: string, level: Check["level"], title: string, on: Obj[], text: string, fix?: Check["fix"]) => { if (on.length) out.push({ id, level, title, text, ids: on.map((o) => o.id), ...(fix ? { fix } : {}) }); };
   const n = (os: Obj[], one: string, many: string) => (os.length === 1 ? one : many.replace("#", String(os.length)));
-  const paints = (o: Obj): Paint[] => (o.kind === "text" ? o.runs.flatMap((r) => [...(o.tr === 0 || o.tr === 2 ? [r.fill] : []), ...(o.tr === 1 || o.tr === 2 ? [r.stroke] : [])]) : [fillOf(o), strokeOf(o)].filter((p): p is Paint => !!p));
+  const paints = (o: Obj): Paint[] => (o.kind === "text" ? o.runs.flatMap((r) => [...(o.tr === 0 || o.tr === 2 ? [r.fill] : []), ...(o.tr === 1 || o.tr === 2 ? [r.stroke] : [])]) : [fillOf(o), strokeOf(o)].filter((p): p is Paint => !!p)).flatMap((p) => p.grad ? p.grad.stops.map((s): Paint => ({ cs: "cmyk", v: s.v })) : [p]);
 
   const bare = seen.filter((o) => o.kind === "text" && o.runs.some((r) => !engine.font(r.font).embedded));
   const names = [...new Set(bare.flatMap((o) => (o.kind === "text" ? o.runs.map((r) => engine.font(r.font)) : [])).filter((f) => !f.embedded).map((f) => prettyFont(f.name)))];

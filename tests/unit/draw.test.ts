@@ -12,7 +12,7 @@ import {
   addNode, at, bounds, boundsOf, duplicate, ellipseSegs, fillOf, group, mapIn, move, newPath, nodes, PT_PER_MM, rectSegs, removeNode, reorder, rotateAbout, scaleAbout, segsBox, setFill, textOf, textWidth, toggleNode, transformIn, ungroup, unitOf,
   type Obj, type PageModel, type PathObj, type TextObj,
 } from "../../src/draw/model";
-import { asBlock, blockText, paragraphAround, reflow, setAnchor, setSize, setText, textRun } from "../../src/draw/text";
+import { asBlock, blockText, countIn, inCase, offPath, paragraphAround, putOnPath, reflow, replaceIn, setAnchor, setSize, setText, textRun } from "../../src/draw/text";
 
 const file = (name: string) => new Uint8Array(readFileSync(`tests/pdf/${name}.pdf`));
 const fontFile = async (f: string) => new Uint8Array(readFileSync(`public/fonts/${f}`)).buffer as ArrayBuffer;
@@ -254,5 +254,59 @@ describe("objects", () => {
     expect(checkPage(fixed, e).map((c) => c.id).sort()).toEqual(["bleed", "hidden", "ink"]);
     expect(checkPage(rgbOut(p, e), e).map((c) => c.id)).not.toContain("rgb");
     expect(boundsOf(fixed.objects)).toEqual(boundsOf(p.objects));
+  });
+});
+
+describe("gradients and text on a path", () => {
+  const stops = [{ at: 0.1, v: [1, 0, 0, 0] }, { at: 0.4, v: [0, 1, 0, 0] }, { at: 1, v: [0, 0, 1, 0.2] }];
+  it.each(["linear", "radial"] as const)("writes a %s gradient and reads the same one back", async (kind) => {
+    const { engine: e, page: blank } = await Engine.blank(200, 100, 0);
+    const pm = [40, 10, -10, 40, 60, 50] as const;
+    const o: PathObj = { ...newPath(rectSegs([20, 20, 120, 80]), { fill: { cs: "gradient", v: [], grad: { kind, stops }, pm } }, { fill: true, stroke: false }) };
+    const again = await Engine.open(await e.export([{ ...blank, objects: [transformIn({ ...blank, objects: [o] }, ids(o), move(5, 0)).objects[0]!] }]));
+    const g = again.gradientOf(fillOf(again.readPage(0).objects[0]!))!;
+    expect(g.grad!.kind).toBe(kind);
+    // The ends are filled up, so that the colour goes on.
+    expect(g.grad!.stops.filter((s) => s.at > 0).map((s) => Math.round(s.at * 100) / 100)).toEqual([0.1, 0.4, 1]);
+    g.grad!.stops.at(-1)!.v.forEach((v, i) => expect(v).toBeCloseTo(stops[2]!.v[i]!, 3));
+    g.pm!.forEach((v, i) => expect(v).toBeCloseTo([40, 10, -10, 40, 65, 50][i]!, 2));
+  });
+  it("sets words on a circle and takes them off again", async () => {
+    const e = await Engine.open(file("artwork"));
+    const p = e.readPage(0);
+    const o = line(p, "Hello");
+    const on = putOnPath(o, ellipseSegs([100, 100, 200, 200]), [1, 0, 0, -1, 0, 400]);
+    const b = bounds(on);
+    // At the top of the circle, in the middle.
+    expect((b[0] + b[2]) / 2).toBeCloseTo(150, -0.5);
+    expect(b[1]).toBeGreaterThan(120);
+    expect(b[3]).toBeGreaterThan(200);
+    const out = await Engine.open(await e.export([{ ...p, objects: [on] }]));
+    const read = bounds(out.readPage(0).objects[0]!);
+    expect(read[0]).toBeGreaterThan(80);
+    expect(boundsOf(out.readPage(0).objects)[3]).toBeCloseTo(b[3], -1);
+    const back = offPath(on);
+    expect(back.along).toBeUndefined();
+    expect(textWidth(back)).toBeCloseTo(textWidth(o), 6);
+  });
+  it("replaces words and changes capitals, keeping the style", async () => {
+    const e = await Engine.open(file("artwork"));
+    const o = line(e.readPage(0), "Hello");
+    expect(countIn(textOf(o), "L", false)).toBeGreaterThan(1);
+    expect(countIn(textOf(o), "L", true)).toBe(0);
+    const n = replaceIn(o, "ll", "l", false, e);
+    expect(textOf(n)).toBe(textOf(o).replace("ll", "l"));
+    expect(new Set(n.runs.map((r) => r.font))).toEqual(new Set(o.runs.map((r) => r.font)));
+    expect([inCase("OLIVE oil. from crete", "sentence"), inCase("extra-virgin oil", "title"), inCase("Öl", "upper")]).toEqual(["Olive oil. From crete", "Extra-Virgin Oil", "ÖL"]);
+  });
+  it("takes objects to another file with their fonts", async () => {
+    const e = await Engine.open(file("artwork"));
+    const p = e.readPage(0);
+    const { engine: to, page: blank } = await Engine.blank(200, 100, 0);
+    const got = (await to.place(await e.extract({ ...p, objects: [line(p, "Hello")] }))).objects;
+    expect(got).toHaveLength(1);
+    const out = await Engine.open(await to.export([{ ...blank, objects: got }]));
+    expect(textOf(texts(out.readPage(0))[0]!)).toBe(textOf(line(p, "Hello")));
+    expect(out.readPage(0).objects).toHaveLength(1);
   });
 });

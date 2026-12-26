@@ -330,3 +330,53 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 @media (pointer: coarse) { .tool-select { order: -2; } .tool-several { order: -1; } }
 /* Tabs, undo and redo in one row: narrow phones, and wherever the side panel is narrow. */
 @media (max-width: 360px), (min-width: 640px) and (max-width: 1140px) { .drawing .tabs .step { width: 34px; } .drawing .tablist button { padding: 0 2px; font-size: 0.85rem; } .drawing .count { min-width: 20px; padding: 0 5px; margin-left: 1px; } }
+
+/* Tools that share a button have a small corner on it. */
+.icon.has-more { position: relative; }
+.icon.has-more::after { content: ""; position: absolute; right: 4px; bottom: 4px; border: solid transparent; border-width: 0 0 5px 5px; border-bottom-color: currentColor; opacity: 0.7; }
+.kin { display: inline-flex; flex-wrap: wrap; }
+.kin { flex: none; }
+.kin .icon { width: 40px; height: 40px; }
+.tool-set { display: inline-flex; align-items: center; gap: 12px; }
+.tool-set .num { display: flex; align-items: center; gap: 6px; }
+.tool-set .num-box { width: 96px; }
+.tool-set .cell-name, .tool-set .check { white-space: nowrap; margin: 0; }
+.tool-set .check { min-height: 40px; }
+/* Where there is room it is a bar of its own, so nothing on the page is hidden under it. Elsewhere it is one low row over the top of the page. */
+.draw-help.idle { display: none; }
+.draw-help:has(.kin) { flex-wrap: nowrap; padding: 3px 10px 3px 3px; overflow-x: auto; scrollbar-width: none; }
+.draw-help .tip { color: var(--muted); font-size: 0.8125rem; line-height: 1.3; }
+.tool-set + .tip { display: none; }
+@media (min-width: 820px) and (min-height: 560px) {
+  .drawing .canvas { grid-area: 4 / 2; }
+  .drawing .draw-help, .drawing.ruled .draw-help { grid-area: 3 / 2; align-self: stretch; justify-self: stretch; max-width: none; min-height: 50px; margin: 0; padding: 3px 12px; flex-wrap: nowrap; overflow-x: auto; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+  .draw-help.idle { display: flex; }
+  .drawing .draw-help .btn { min-height: 40px; }
+  .tool-set + .tip { display: inline; }
+}
+.draw-layer[hidden] { display: none; }
+.mark-wire > * { stroke: #343a40; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.draw-marks .mark-area { stroke: #0072a8; stroke-width: 1; stroke-dasharray: 3 3; fill: transparent; }
+.draw-marks .mark-area.on { fill: rgb(0 145 213 / 0.3); stroke-dasharray: none; }
+.draw-marks .mark-area.on.off { fill: rgb(214 51 108 / 0.3); stroke: #d6336c; }
+.mark-knife { stroke: #d6336c; stroke-width: 1.5; }
+.mark-brush { stroke: rgb(0 145 213 / 0.45); stroke-linecap: round; stroke-linejoin: round; }
+.mark-rub { stroke: rgb(214 51 108 / 0.35); stroke-linecap: round; stroke-linejoin: round; }
+.mark-tip { stroke: #343a40; stroke-width: 1; }
+.mark-gradient .mark-under { stroke: #fff; stroke-width: 4; }
+.draw-marks .mark-stop { stroke: #fff; stroke-width: 1.5; }
+.more { display: grid; border-top: 1px solid var(--line); }
+.fold { border-bottom: 1px solid var(--line); }
+.fold-head { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: var(--tap); padding: 8px 0; border: 0; background: none; color: var(--text); text-align: left; font-weight: 600; }
+.fold-head::after { content: ""; width: 7px; height: 7px; margin-right: 6px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.fold-head[aria-expanded="true"]::after { transform: rotate(-135deg); }
+.fold-body { display: grid; gap: 12px; padding: 4px 0 16px; }
+.more[aria-busy="true"] { cursor: progress; }
+.swing { display: grid; }
+.grid > .swing { grid-column: 1 / -1; }
+.swing input { --tone: var(--accent); width: 100%; min-height: var(--tap); }
+.gradient-edit { display: grid; gap: 10px; }
+.gradient-bar { position: relative; height: 26px; margin: 4px 12px 30px; border: 1px solid var(--line); border-radius: 6px; touch-action: none; }
+.gradient-stop { position: absolute; top: 14px; width: 40px; height: 40px; margin-left: -20px; padding: 0; border: 0; background: none; touch-action: none; }
+.gradient-stop::before { content: ""; position: absolute; left: 11px; top: 6px; width: 18px; height: 18px; border: 2px solid var(--surface); border-radius: 50%; background: var(--stop); box-shadow: 0 0 0 1px var(--muted); }
+.gradient-stop[aria-pressed="true"]::before { box-shadow: 0 0 0 2px var(--accent); }

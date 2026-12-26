@@ -3,9 +3,9 @@ import { IconButton, LengthField, NumField } from "./controls";
 import { resizePage } from "./edits";
 import type { Engine } from "./engine";
 import { cells, marginBox, NO_LAYOUT, scaleAll, seenBox, zeroOf, guideAt } from "./layout";
-import { newId, PT_PER_MM, type Guide, type PageLayout, type PageModel } from "./model";
+import { mapIn, newId, PT_PER_MM, textOf, type Guide, type PageLayout, type PageModel } from "./model";
 import type { Prefs } from "./prefs";
-import { prettyFont } from "./text";
+import { countIn, prettyFont, replaceIn } from "./text";
 import { UNITS, type Unit } from "./units";
 
 const Check = ({ label, on, onSet }: { label: string; on: boolean; onSet: (v: boolean) => void }) => (
@@ -102,10 +102,33 @@ export function PagePanel({ page, engine, prefs, onPrefs, guide, onGuide, onPage
         <Check label="Show a grid" on={prefs.grid} onSet={(v) => onPrefs({ grid: v })} />
         <Check label="Snap to objects" on={prefs.snapObjects} onSet={(v) => onPrefs({ snapObjects: v })} />
         <Check label="Snap to guides and margins" on={prefs.snapGuides} onSet={(v) => onPrefs({ snapGuides: v })} />
+        <Check label="Outlines only, no colours" on={prefs.outline} onSet={(v) => onPrefs({ outline: v })} />
         <Check label="Snap to the grid" on={prefs.snapGrid} onSet={(v) => onPrefs({ snapGrid: v, ...(v ? { grid: true } : {}) })} />
       </div>
       <div className="grid"><LengthField label="Grid spacing" name="Grid spacing" value={prefs.gridSize} min={0.5} onSet={(v) => onPrefs({ gridSize: v })} /></div>
+      <FindReplace page={page} engine={engine} onPage={onPage} />
       <p className="hint">{page.objects.length} objects.{fonts.length > 0 && ` Fonts: ${fonts.join(", ")}.`}</p>
     </div>
   );
+}
+
+function FindReplace({ page, engine, onPage }: { page: PageModel; engine: Engine; onPage: (p: PageModel) => void }) {
+  const [find, setFind] = useState("");
+  const [by, setBy] = useState("");
+  const [exact, setExact] = useState(false);
+  const [done, setDone] = useState<number>();
+  const texts = useMemo(() => page.objects.flatMap((o) => (o.kind === "text" && !o.locked && !o.hidden && o.runs.every((r) => engine.font(r.font).editable) ? [o] : [])), [page.objects, engine]);
+  const n = useMemo(() => texts.reduce((s, o) => s + countIn(textOf(o), find, exact), 0), [texts, find, exact]);
+  return <>
+    <h3>Find and replace</h3>
+    <form className="stack-small" onSubmit={(e) => { e.preventDefault(); if (!n) return; onPage(mapIn(page, new Set(texts.map((o) => o.id)), (o) => (o.kind === "text" && countIn(textOf(o), find, exact) ? replaceIn(o, find, by, exact, engine) : o))); setDone(n); }}>
+      <div className="grid">
+        <label><span className="cell-name">Find</span><input value={find} autoComplete="off" spellCheck={false} onChange={(e) => { setFind(e.target.value); setDone(undefined); }} /></label>
+        <label><span className="cell-name">Replace with</span><input value={by} autoComplete="off" spellCheck={false} onChange={(e) => { setBy(e.target.value); setDone(undefined); }} /></label>
+      </div>
+      <Check label="Capitals must match" on={exact} onSet={setExact} />
+      <div className="row"><button type="submit" className="btn" disabled={!n}>Replace all</button><span className="muted" role="status">{done !== undefined ? `${done} replaced.` : find ? `${n} on this page` : ""}</span></div>
+      {find && !n && done === undefined && <p className="hint">Looks within single lines. Hidden and locked text is left alone.</p>}
+    </form>
+  </>;
 }

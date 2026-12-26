@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Arrange, type ArrangeState } from "./Arrange";
+import { gradientEnds, gradientMatrix, gradientOver } from "./actions";
 import { ColourEditor } from "./ColourEditor";
 import { Icon, IconButton, LengthField, NumField, Slider } from "./controls";
 import { isShape, makeMask, removeMask, resolution, samePaint, swatches } from "./edits";
 import type { Engine } from "./engine";
+import { More, type Studio } from "./More";
 import { zeroOf } from "./layout";
 import { outlineOf } from "./measure";
 import { joinShapes, type Join } from "./paper";
 import {
-  boundsOf, duplicate, fillOf, group, inverse, mapBox, mapIn, meanScale, move, mul, nodes, reorder, removeNode, rotateAbout, boxCentre, scaleAbout, setFill, setStroke, strokeOf, textSize, toggleNode, transformIn, ungroup, viewMatrix, addNode, at,
+  boundsOf, duplicate, fillOf, group, inverse, mapBox, mapIn, meanScale, move, mul, nodes, reorder, removeNode, rotateAbout, boxCentre, scaleAbout, setFill, setStroke, strokeOf, textSize, toggleNode, trackOf, transformIn, ungroup, viewMatrix, addNode, at,
   type Anchor, type Box, type Mat, type Obj, type PageModel, type Paint, type PathObj, type TextObj,
 } from "./model";
-import { asBlock, blockText, prettyFont, reflow, setAnchor, setFont, setSize, setText, setTracking } from "./text";
+import { asBlock, blockText, inCase, prettyFont, reflow, setAnchor, setFont, setSize, setText, setTracking, type Case } from "./text";
 import { say, UNITS, useUnit } from "./units";
 
 export type Pin = readonly [number, number];
@@ -40,6 +42,9 @@ interface Props {
   onReplaceImage: (id: string) => void;
   onAddFont: () => void;
   onProblem: (m: string) => void;
+  studio: Studio;
+  onTrial: (p: PageModel | undefined) => void;
+  onTool: (t: "gradient") => void;
 }
 const BLENDS = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn", "HardLight", "SoftLight", "Difference", "Exclusion", "Hue", "Saturation", "Color", "Luminosity"];
 const same = <T,>(list: readonly T[], eq: (a: T, b: T) => boolean = Object.is): { v: T | undefined; mixed: boolean } => ({ v: list[0], mixed: list.some((x) => !eq(x, list[0]!)) });
@@ -86,6 +91,22 @@ function Chosen(props: Props & { on: Obj[] }) {
   const over = effects.every((e) => e.overprint);
   const look = (l: Partial<Obj["look"]>, field?: string) => map((o) => ({ ...o, look: { ...o.look, ...l } }), field);
 
+  /** Gradients run over everything that is chosen together. */
+  const shade = (set: (o: Obj, p: Paint | undefined) => Obj, now: Paint | undefined) => {
+    const own = engine.gradientOf(now);
+    const ends = own && gradientEnds(page, own);
+    return {
+      onGradient: (kind: "linear" | "radial", from: readonly number[]) => { const p = gradientOver(page, box, from, kind); map((o) => set(o, p)); },
+      angle: ends && Math.round((Math.atan2(ends.b.y - ends.a.y, ends.b.x - ends.a.x) * 1800) / Math.PI) / 10,
+      onAngle: (deg: number) => {
+        const [c, s, m] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180), boxCentre(box)];
+        const r = (Math.abs(w * c) + Math.abs(h * s)) / 2 || 1;
+        map((o) => set(o, { ...own!, pm: gradientMatrix(page, { x: m.x - c * r, y: m.y - s * r }, { x: m.x + c * r, y: m.y + s * r }) }));
+      },
+    };
+  };
+  const loose = on.filter((o) => engine.shapeOfGradient(o));
+
   const texts = on.filter((o): o is TextObj => o.kind === "text");
   const shapes = on.filter(isShape);
   const single = on.length === 1 ? on[0]! : undefined;
@@ -105,8 +126,9 @@ function Chosen(props: Props & { on: Obj[] }) {
       {single?.kind === "path" && props.node !== undefined && <NodeRow {...props} o={single} />}
       {texts.length === on.length && <TextFields {...props} texts={texts} />}
       {painted.length > 0 && <>
-        <ColourEditor title="Fill" value={fill.v} mixed={fill.mixed} swatches={colours} engine={engine} open={open === "fill"} onOpen={() => setOpen(open === "fill" ? undefined : "fill")} onSet={(p, f) => map((o) => setFill(o, p), f)} />
-        <ColourEditor title="Stroke" value={stroke.v} mixed={stroke.mixed} swatches={colours} engine={engine} open={open === "stroke"} onOpen={() => setOpen(open === "stroke" ? undefined : "stroke")} onSet={(p, f) => map((o) => setStroke(o, p), f)} />
+        <ColourEditor title="Fill" value={fill.v} mixed={fill.mixed} swatches={colours} engine={engine} open={open === "fill"} onOpen={() => setOpen(open === "fill" ? undefined : "fill")} onSet={(p, f) => map((o) => setFill(o, p), f)} {...shade(setFill, fill.mixed ? undefined : fill.v)} />
+        {!fill.mixed && engine.gradientOf(fill.v) && <div className="chips"><button type="button" className="chip" onClick={() => props.onTool("gradient")}>Place the gradient on the drawing</button></div>}
+        <ColourEditor title="Stroke" value={stroke.v} mixed={stroke.mixed} swatches={colours} engine={engine} open={open === "stroke"} onOpen={() => setOpen(open === "stroke" ? undefined : "stroke")} onSet={(p, f) => map((o) => setStroke(o, p), f)} {...shade(setStroke, stroke.mixed ? undefined : stroke.v)} />
         {lined.length > 0 && (
           <div className="grid three">
             <NumField label="Width" name="Stroke width" unit="pt" digits={3} step={0.25} min={0} value={width.mixed ? undefined : width.v} onSet={(v) => map((o) => ({ ...o, look: { ...o.look, w: v / scaleOf(o) } }))} />
@@ -117,6 +139,7 @@ function Chosen(props: Props & { on: Obj[] }) {
           </div>
         )}
       </>}
+      {loose.length > 0 && <div className="chips"><button type="button" className="chip" onClick={() => map((o) => engine.shapeOfGradient(o) ?? o)}>{loose.length > 1 ? "Edit these gradients" : "Edit this gradient"}</button></div>}
       <div className="geo">
         <PinPicker pin={props.pin} onPin={props.onPin} />
         <div className="grid">
@@ -153,13 +176,36 @@ function Chosen(props: Props & { on: Obj[] }) {
           <div className="chips">{([["unite", "Unite"], ["subtract", "Subtract top"], ["intersect", "Intersect"], ["exclude", "Exclude"]] as const).map(([k, n]) => <button key={k} type="button" className="chip" onClick={() => void doJoin(k)}>{n}</button>)}</div>
         </div>
       )}
-      {single?.kind === "image" && <ImageRow o={single} engine={engine} onReplace={() => props.onReplaceImage(single.id)} />}
+      {single && <SameAs {...props} o={single} />}
+      {single?.kind === "image" && !engine.imageSize(single.xobj)?.soft && <ImageRow o={single} engine={engine} onReplace={() => props.onReplaceImage(single.id)} />}
       <Slider label="Opacity" value={alpha.v ?? 1} onSet={(v) => look({ alpha: v }, "opacity")} />
       <div className="grid">
         <label><span className="cell-name">Blend</span><select value={blend.mixed ? "" : blend.v} onChange={(e) => look({ blend: e.target.value })}>{blend.mixed && <option value="">mixed</option>}{!BLENDS.includes(blend.v ?? "Normal") && <option>{blend.v}</option>}{BLENDS.map((b) => <option key={b} value={b}>{b.replace(/([a-z])([A-Z])/g, "$1 $2")}</option>)}</select></label>
         <label className="check over"><input type="checkbox" checked={over} onChange={(e) => look({ overprint: e.target.checked })} /><span>Overprint</span></label>
       </div>
+      <More engine={engine} page={page} sel={sel} on={on} depth={depth} node={single ? props.node : undefined} studio={props.studio} apply={apply} onTrial={props.onTrial} onProblem={props.onProblem} />
     </div>
+  );
+}
+
+/** Chooses everything on the page that is alike in one way. */
+function SameAs({ o, page, engine, select }: Props & { o: Obj }) {
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.02;
+  const width = (x: Obj) => (strokeOf(x) ? x.look.w * (x.kind === "path" ? meanScale(x.m) : 1) : 0);
+  const font = (x: Obj) => (x.kind === "text" ? prettyFont(engine.font(x.runs[0]!.font).name) : "");
+  const ways: Array<[string, (x: Obj) => boolean]> = [
+    ...(fillOf(o) ? [["Fill", (x: Obj) => samePaint(fillOf(x), fillOf(o))] as [string, (x: Obj) => boolean]] : []),
+    ...(strokeOf(o) ? [["Stroke", (x: Obj) => samePaint(strokeOf(x), strokeOf(o))], ["Stroke width", (x: Obj) => near(width(x), width(o))]] as Array<[string, (x: Obj) => boolean]> : []),
+    ...(o.kind === "text" ? [["Font", (x: Obj) => font(x) === font(o)], ["Font and size", (x: Obj) => font(x) === font(o) && x.kind === "text" && near(textSize(x), textSize(o))]] as Array<[string, (x: Obj) => boolean]> : []),
+    ["Opacity", (x) => near(engine.effects(x.look).alpha, engine.effects(o.look).alpha)],
+    ["Kind of object", (x) => x.kind === o.kind],
+  ];
+  return (
+    <label><span className="cell-name">Choose everything with the same</span>
+      <select value="" onChange={(e) => { const f = ways[Number(e.target.value)]?.[1]; if (f) select(page.objects.filter((x) => !x.hidden && !x.locked && f(x)).map((x) => x.id)); }}>
+        <option value="">…</option>{ways.map(([n], i) => <option key={n} value={i}>{n}</option>)}
+      </select>
+    </label>
   );
 }
 
@@ -243,6 +289,9 @@ function TextFields({ engine, page, sel, texts, typing, apply, onAddFont }: Prop
   const sizes = same(texts.map(textSize), (a, b) => Math.abs(a - b) < 0.02);
   const anchor: Anchor = block?.line.anchor ?? "start";
   const unit = Math.hypot(texts[0]!.m[2], texts[0]!.m[3]);
+  const across = Math.hypot(texts[0]!.m[0], texts[0]!.m[1]);
+  const path = texts.length === 1 && texts[0]!.along ? texts[0]! : undefined;
+  const slide = (a: { start?: number; rise?: number }, name?: string) => apply({ page: mapIn(page, sel, (o) => (o.kind === "text" && o.along ? { ...o, along: { ...o.along, ...a } } : o)) }, name);
   const lack = [...new Set(texts.flatMap((t) => t.runs.filter((r) => engine.isStandIn(r.font) && t.runs.some((q) => q.font !== r.font && !engine.isStandIn(q.font))).flatMap((r) => r.glyphs.map((g) => g.u).filter((u) => u.trim()))))];
   return (
     <div className="stack-small text-fields">
@@ -267,11 +316,23 @@ function TextFields({ engine, page, sel, texts, typing, apply, onAddFont }: Prop
           <LengthField label="Width of the text" name="Width of the text" min={3} value={block.w === null ? undefined : block.w * Math.hypot(texts[0]!.m[0], texts[0]!.m[1])} onSet={(v) => put((l) => l, { width: v / Math.hypot(texts[0]!.m[0], texts[0]!.m[1]) })} />
         </>}
       </div>
+      {path && (
+        <div className="grid">
+          <LengthField label="Along the path" name="Along the path" min={-Infinity} value={path.along!.start * across} onSet={(v) => slide({ start: v / across })} />
+          <LengthField label="Off the path" name="Off the path" min={-Infinity} value={path.along!.rise * unit} onSet={(v) => slide({ rise: v / unit })} />
+          <label className="swing"><span className="cell-name">Slide along</span><input type="range" min={0} max={1000} aria-label="Slide along the path" value={Math.round((path.along!.start / (trackOf(path.along!).length || 1)) * 1000)} onChange={(e) => slide({ start: (Number(e.target.value) / 1000) * trackOf(path.along!).length }, "slide")} /></label>
+        </div>
+      )}
+      {text !== undefined && editable && (
+        <div className="chips" role="group" aria-label="Capitals">
+          {([["upper", "ABC", "All capitals"], ["lower", "abc", "All small letters"], ["title", "Abc Abc", "Every word with a capital"], ["sentence", "Abc abc", "Capital at the start of a sentence"]] as Array<[Case, string, string]>).map(([k, n, t]) => <button key={k} type="button" className="chip" aria-label={t} title={t} onClick={() => { setDraft(undefined); put((l) => setText(l, inCase(text, k), engine)); }}>{n}</button>)}
+        </div>
+      )}
       <div className="tools-row" role="radiogroup" aria-label="Alignment">
         {([["start", "start", "Left"], ["middle", "mid", "Centred"], ["end", "end", "Right"]] as const).map(([k, i, n]) => (
           <button key={k} type="button" role="radio" aria-checked={anchor === k} className="icon" aria-label={n} title={n} onClick={() => (block && block.lines.length > 1 ? realign(k) : apply({ page: mapIn(page, sel, (o) => (o.kind === "text" ? setAnchor(o, k) : o)) }))}><Icon name={i} /></button>
         ))}
-        {block && block.lines.length === 1 && block.w === null && <button type="button" className="chip" onClick={() => put((l) => l, { width: Math.max(20 / unit, blockWidth(block.lines[0]!)) })}>Wrap lines</button>}
+        {block && block.lines.length === 1 && block.w === null && !path && <button type="button" className="chip" onClick={() => put((l) => l, { width: Math.max(20 / unit, blockWidth(block.lines[0]!)) })}>Wrap lines</button>}
       </div>
     </div>
   );

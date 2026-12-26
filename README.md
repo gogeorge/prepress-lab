@@ -67,11 +67,25 @@ The editor (`src/draw/`) takes a PDF apart into objects and writes them back, so
 | `engine.ts`, `lexer.ts` | Reads page content into objects and writes it again, with fonts, spot colours and images |
 | `model.ts`, `edits.ts` | The objects and everything that is done to them: moving, grouping, aligning, points, masks, print checks |
 | `text.ts`, `fonts.ts` | Editing words in the fonts of the file, and breaking lines again |
-| `paper.ts` | Combining shapes and reading SVG, with paper.js |
+| `curves.ts`, `shapes.ts` | The maths of outlines: fitting curves, ready-made shapes, round corners, warps, blends |
+| `paper.ts`, `offset.ts` | Combining, cutting and rubbing out, and reading SVG, with paper.js; offsets, outlined strokes and the brush, with Clipper |
+| `glyphs.ts`, `raster.ts`, `trace.ts` | Text into outlines; soft shadows and PNG files; pictures into shapes |
+| `actions.ts`, `More.tsx`, `ToolBar.tsx` | What the panels and tool settings do |
 | `units.ts`, `measure.ts`, `layout.ts` | Units and sums in fields; tape and protractor; margins, guides, snapping, lining up |
 | `DrawCanvas.tsx`, `src/screens/Draw.tsx` | Tools, touch, snapping, history, saving |
 
 What it does: select, move, scale, turn and mirror; edit points; pen, shapes, lines and text; fills, strokes, opacity, blending and overprint; CMYK and spot colours; unite, subtract, intersect and exclude; masks, groups, order, lock and hide; align, distribute and snap; place JPEG, PNG, SVG and PDF; add fonts; pages and page size; print checks.
+
+Tools and panels that Illustrator users will look for:
+
+- **Tools that share a button** show a small corner. The others on it, and the settings, are in the bar over the drawing.
+- **Shapes**: rounded rectangle, polygon, star and spiral. Drag, or tap for one of 20 mm.
+- **Pencil** (N), **brush** (B, with pen pressure), **eraser** (E), **scissors** (C), **knife** (K, Shift for a straight cut) and **shape builder** (J, Alt to remove).
+- **Eyedropper** (I; Alt gives the look the other way) and **gradient** (U). Linear and radial gradients with any number of CMYK stops, also on text, and gradients that came with the file.
+- **Path**: offset, outline stroke, make one path, divide, separate, reverse, join, arrowheads, text into outlines, text on a path.
+- **Effects**: round corners (all, or the one point chosen), simplify, smooth, shear, eleven warps, zigzag, roughen, pucker. **Repeat**: grid, circle, mirror, steps, blend. Both show the result first; Apply keeps it.
+- **Drop shadow** in black ink, **Trace** for pictures, **Recolour** everything that is chosen or turn it into black ink only.
+- Find and replace, capitals, choosing everything with the same fill, stroke, font or size, outlines only (O), the last copy again (Ctrl or Cmd D), copy and paste between drawings, export as PNG.
 
 Measuring and placing:
 
@@ -89,7 +103,10 @@ Worth knowing:
 - **Guides, margins, the grid and the zero point stay in the app.** They are not in the exported PDF. Measurements drawn into the artwork are, until they are hidden.
 - **Colours on screen are approximate**, and overprint is not shown.
 - Illustrator's private copy of the artwork is left out of the export. Otherwise Illustrator could open that old copy instead of the edited page.
-- Not there: effects, gradient editing, brushes, text on a path, turning text into outlines, copying between files, converting RGB pictures. Existing gradients are kept and can be moved.
+- **Effects change the shape for good.** They are not live as in Illustrator: undo takes them back, but there is no setting to change later. A shadow is a picture; choose it with its artwork to update it.
+- **Text on a path comes back as single letters** when an exported PDF is opened again. The drawing in the app keeps it as text.
+- Gradients are CMYK only: a spot colour in one becomes its CMYK values.
+- Not there: mesh and freeform gradients, making patterns, symbols, perspective, strokes inside or outside the outline, converting RGB pictures.
 - Drawings are not part of "Save all labels to a file". Export the PDF to keep a copy.
 - Words in Chinese, Japanese or Korean fonts that use a named character map cannot be edited.
 
