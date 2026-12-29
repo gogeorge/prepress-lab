@@ -18,8 +18,8 @@ export function NewLabel({ onBack, onCreated }: { onBack: () => void; onCreated:
   );
 }
 
-/** `typed`: a product that is not in 4caster can be typed in too. */
-export function PickProduct({ onPick, typed: own = true }: { onPick: (p: ProductSnapshot) => void; typed?: boolean }) {
+/** `typed`: a product that is not in 4caster can be typed in too. `chosen`: several can be picked, and these are, by id. `without`: one that is not offered. */
+export function PickProduct({ onPick, typed: own = true, chosen, without }: { onPick: (p: ProductSnapshot) => void; typed?: boolean; chosen?: ReadonlyMap<string, ProductSnapshot>; without?: string | undefined }) {
   const [cache, setCache] = useState<ProductCache>();
   const [state, setState] = useState<"loading" | "signed-out" | "ready">(configured ? "loading" : "ready");
   const [problem, setProblem] = useState<string>();
@@ -45,10 +45,11 @@ export function PickProduct({ onPick, typed: own = true }: { onPick: (p: Product
   const shown = useMemo(() => {
     const words = normalise(query).split(/\s+/).filter(Boolean);
     return (cache?.products ?? []).filter((p) => {
+      if (without && p.id === without) return false;
       const hay = normalise([p.name, p.brand, p.sku, p.ean, ...Object.values(p.translations).map((t) => t?.name)].join(" "));
       return words.every((w) => hay.includes(w));
     });
-  }, [cache, query]);
+  }, [cache, query, without]);
 
   const typed = () => onPick({ source: "manual", fetchedAt: new Date().toISOString(), name: name.trim(), translations: {} });
   return (
@@ -64,7 +65,7 @@ export function PickProduct({ onPick, typed: own = true }: { onPick: (p: Product
           <ul className="products">
             {shown.map((p) => (
               <li key={p.id}>
-                <button type="button" onClick={() => onPick(p)}>
+                <button type="button" aria-pressed={chosen && chosen.has(p.id!)} onClick={() => onPick(p)}>
                   <strong>{p.name}</strong>
                   <span className="muted">{[p.brand, p.ean, LOCALES.filter((l) => p.translations[l]?.ingredients).map((l) => STRINGS[l].language).join(", ") || "no ingredients yet"].filter(Boolean).join(", ")}</span>
                 </button>

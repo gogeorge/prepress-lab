@@ -68,6 +68,29 @@ export function setText(o: TextObj, text: string, fonts: FontSource): TextObj {
   return anchored(o, { ...o, runs: runs.length ? runs : [{ ...style, glyphs: [] }] });
 }
 
+/**
+ * Changes letters `from` to `to` of a line, each piece in a style of its own.
+ * Letters at both ends that stay the same keep their place and kerning.
+ */
+export function setPieces(o: TextObj, from: number, to: number, pieces: ReadonlyArray<{ text: string; style: Run }>, fonts: FontSource): TextObj {
+  let n = 0;
+  const flat = o.runs.flatMap((r) => r.glyphs.map((g) => { const s = n; n += g.u.length; return { r, g, s, e: n }; }));
+  const first = flat.findIndex((x) => x.e > from);
+  let a = first < 0 ? flat.length : first;
+  const past = flat.findIndex((x) => x.s >= to && x.e > to);
+  let z = Math.max(a, past < 0 ? flat.length : past);
+  let next = pieces.flatMap((p) => set(p.text, p.style, fonts)).flatMap((r) => r.glyphs.map((g) => ({ r, g })));
+  const same = (x: { r: Run; g: Glyph } | undefined, y: { r: Run; g: Glyph } | undefined) => !!x && !!y && x.g.u === y.g.u && (/^\s$/.test(x.g.u) || (x.r.font === y.r.font && x.r.size === y.r.size && x.r.fill === y.r.fill));
+  let keep = 0;
+  while (a + keep < z && same(flat[a + keep], next[keep])) keep++;
+  a += keep;
+  next = next.slice(keep);
+  while (z > a && next.length && same(flat[z - 1], next.at(-1))) { z--; next.pop(); }
+  const one = (list: ReadonlyArray<{ r: Run; g: Glyph }>): Run[] => list.map(({ r, g }) => ({ ...r, glyphs: [g] }));
+  const runs = tidy([...one(flat.slice(0, a)), ...one(next), ...one(flat.slice(z))]);
+  return anchored(o, { ...o, runs: runs.length ? runs : [{ ...o.runs[0]!, glyphs: [] }] });
+}
+
 /** Sets the whole line in another font. */
 export function setFont(o: TextObj, key: string, fonts: FontSource): TextObj {
   return anchored(o, { ...o, runs: tidy(o.runs.flatMap((r) => (r.glyphs.length ? set(r.glyphs.map((g) => g.u).join(""), { ...r, font: key }, fonts) : [{ ...r, font: key }]))) });

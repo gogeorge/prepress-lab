@@ -382,4 +382,48 @@ it("compares a drawing with its product from 4caster", async () => {
   const list = await page.locator(".issue-text").allInnerTexts();
   expect(list).toHaveLength(1);
   expect(list[0]).toMatch(/Ingredients: the pack has .*7,5%.*the product .*7,4%/);
+  // One tap writes the product's text into the artwork, and one undo takes it out again.
+  await page.getByRole("button", { name: "Use the product’s text" }).click();
+  await page.waitForFunction(() => !document.querySelector(".side .issue-text"));
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await page.getByRole("button", { name: "Use the product’s text" }).waitFor();
+});
+
+it("makes a range from one label, checks it, and saves every proof in one file", async () => {
+  const page = await open({ viewport: { width: 1200, height: 900 } });
+  const shot = async (name: string) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png`, fullPage: true }); };
+  await make(page, /Hazelnut spread/);
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "All labels" }).click();
+  await shot("home");
+  await page.getByRole("button", { name: "Make a range" }).click();
+  // The label itself is there already.
+  expect(await page.getByRole("button", { name: "Make the labels" }).isDisabled()).toBe(true);
+  for (const l of ["Română", "Български", "Ελληνικά"]) await page.getByRole("button", { name: l, exact: true }).click();
+  await page.getByText("3 new labels").waitFor();
+  expect(await page.getByRole("button", { name: /Hazelnut spread/ }).count()).toBe(0);
+  await page.getByRole("button", { name: /Dark chocolate/ }).click();
+  await page.getByText("4 new labels").waitFor();
+  await page.getByText("no ingredients in that language: 3").waitFor();
+  await shot("range-choose");
+  await page.evaluate(CAPTURE);
+  await page.getByRole("button", { name: "Make 4 labels" }).click();
+  await page.getByText(/^4 labels made\./).waitFor({ timeout: 30_000 });
+  const rows = (await page.locator("[data-testid=range] li").allInnerTexts()).map((t) => t.replace(/\s*\n\s*/g, " | "));
+  expect(rows).toHaveLength(4);
+  for (const r of rows.slice(0, 3)) expect(r).toMatch(/No issues$/);
+  expect(rows[3]).toMatch(/to fix$/);
+  await shot("range-made");
+  await page.getByRole("button", { name: "Save all proofs (.zip)" }).click();
+  const saved = (await (await page.waitForFunction("window.__saved")).jsonValue()) as { name: string; data: string };
+  expect(saved.name).toMatch(/range, proofs\.zip$/);
+  const names = [...Buffer.from(saved.data, "base64").toString("latin1").matchAll(/PK\x01\x02[\s\S]{42}([^\x00]*?\.pdf)/g)].map((m) => m[1]);
+  expect(new Set(names).size).toBe(4);
+  // What the range said about a label is what the label itself says.
+  await page.locator("[data-testid=range] button").nth(1).click();
+  await checked(page);
+  expect(await page.locator(".allclear").count()).toBe(1);
+  await page.getByRole("button", { name: "All labels" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".label-row").length === 5);
+  expect(await page.locator(".thumb img").count()).toBeGreaterThanOrEqual(4);
 });

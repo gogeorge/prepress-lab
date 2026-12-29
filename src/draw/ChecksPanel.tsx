@@ -4,8 +4,8 @@ import type { PackResult } from "../check/fromDrawing";
 import type { FoodInfo } from "../model/types";
 import type { PageModel } from "./model";
 
-export function ChecksPanel({ result, page, food, onShow, onPage, onFood }: {
-  result: PackResult | undefined; page: PageModel; food: FoodInfo; onShow: (ids: string[]) => void; onPage: (p: PageModel, field?: string) => void; onFood: (f: FoodInfo, field?: string) => void;
+export function ChecksPanel({ result, page, food, onShow, onPage, onFood, onCompare }: {
+  result: PackResult | undefined; page: PageModel; food: FoodInfo; onShow: (ids: string[]) => void; onPage: (p: PageModel, field?: string) => void; onFood: (f: FoodInfo, field?: string) => void; onCompare: () => void;
 }) {
   const [telling, setTelling] = useState(false);
   if (telling) return <FoodPanel page={page} food={food} onPage={onPage} onFood={onFood} onShow={onShow} onBack={() => setTelling(false)} />;
@@ -13,15 +13,18 @@ export function ChecksPanel({ result, page, food, onShow, onPage, onFood }: {
   const head = (
     <div className="pad food-head">
       <button type="button" className={marked ? "btn" : "btn primary"} onClick={() => setTelling(true)}>{marked ? "What is on the pack" : "Set up food checks"}</button>
+      <button type="button" className="btn" onClick={onCompare}>Compare with another file</button>
       {!marked && <p className="hint">Is this a food pack? Say which text is what, and the studio checks it like a label.</p>}
     </div>
   );
   if (!result) return <div>{head}<p className="hint pad">Checking…</p></div>;
   const { checks, unread, ran } = result;
+  const texts = checks.filter((c) => c.fix && c.id.startsWith("pack.product/"));
   return (
     <div>
       {head}
       {!checks.some((c) => c.level !== "info") && <div className="pad"><p className="allclear">{marked ? "The checks found nothing to fix." : "Nothing found that would trouble a printer."}</p></div>}
+      {texts.length > 1 && <div className="pad"><button type="button" className="btn" onClick={() => onPage(texts.reduce((p, c) => c.fix!.run(p), page))}>Use the product’s text in all {texts.length}</button></div>}
       <ul>
         {checks.map((c) => (
           <li key={c.id} className={`issue ${c.level}`}>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PackResult } from "../check/fromDrawing";
 import { checkAll, checkDrawing } from "../check/run";
 import type { FoodInfo } from "../model/types";
@@ -44,6 +44,7 @@ import { useHistory } from "../ui/useHistory";
 import { useKeyboard } from "../ui/useKeyboard";
 import { useSheet } from "../ui/useSheet";
 
+const CompareSheet = lazy(() => import("../compare/CompareSheet"));
 type Tab = "props" | "objects" | "checks";
 interface Loaded { drawing: Drawing; engine: Engine; /** The other labels and drawings on this device. They do not change while this one is open. */ others: OtherPack[] | undefined }
 /** Copied objects, for other pages and other drawings. */
@@ -83,6 +84,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const [open, setOpen] = useState(() => matchMedia("(min-width: 820px)").matches);
   const sheet = useSheet(open, setOpen);
   const [exporting, setExporting] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const [penPoints, setPenPoints] = useState(0);
   const [result, setResult] = useState<PackResult>();
   const [, bump] = useState(0);
@@ -670,11 +672,12 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
           onReplaceImage={(x) => { replacing.current = x; pictures.current?.click(); }} onAddFont={() => fontFile.current?.click()} onProblem={setProblem}
           pin={pin} onPin={setPin} arrange={arrange} onArrange={setArrange} last={last} ink={(g) => canvas.current?.ink(g) ?? Promise.resolve([])} studio={studio!} onTrial={showTrial} onTool={setTool} onCopy={doCopy} onPaste={clipboard && paste} onNudge={() => { setTool("select"); setNudging(true); }} />}
         {tab === "objects" && <ObjectsPanel engine={engine} page={page} sel={selectedOnPage} inside={inside} onSelect={select} onChange={change} />}
-        {tab === "checks" && <ChecksPanel result={result} page={page} food={doc.food ?? {}} onShow={(ids) => { setTool("select"); select(ids, []); }} onPage={change} onFood={tell} />}
+        {tab === "checks" && <ChecksPanel result={result} page={page} food={doc.food ?? {}} onShow={(ids) => { setTool("select"); select(ids, []); }} onPage={change} onFood={tell} onCompare={() => setComparing(true)} />}
       </section>
       <input ref={pictures} type="file" hidden data-testid="picture-file" accept="image/*,.svg,.pdf,.ai,application/pdf" onChange={(e) => { void addFiles(e.target.files?.[0]); e.target.value = ""; }} />
       <input ref={dieFile} type="file" hidden data-testid="die-file" accept=".pdf,.svg,.ai,application/pdf,image/svg+xml" onChange={(e) => { void addDie(e.target.files?.[0]); e.target.value = ""; }} />
       <input ref={fontFile} type="file" hidden data-testid="font-file" accept=".ttf,.otf,font/ttf,font/otf" onChange={(e) => { void addFont(e.target.files?.[0]); e.target.value = ""; }} />
+      {comparing && <Suspense fallback={null}><CompareSheet id={id} side={{ engine, index: doc.at, page }} onClose={() => setComparing(false)} onShow={(ids) => { setComparing(false); setTool("select"); select(ids, []); }} /></Suspense>}
       {exporting && checks && (
         <DrawExport drawing={live.current!.drawing} check={() => checkAll(engine, doc, loaded.others)} pages={doc.pages.length} make={() => engine.export(doc.pages.map((p) => p ?? undefined), title)} picture={(dpi, clear) => pagePicture(engine, doc.at, page, dpi, clear)} handoff={async (by, whole, pdf, name) => (await import("../export/makeHandoff")).makeHandoff({ engine, doc, title, by, whole, pdf, name })} onClose={() => setExporting(false)}
           onExported={(r) => { const l = live.current; if (l) { live.current = { ...l, drawing: { ...l.drawing, exports: [r, ...l.drawing.exports].slice(0, 50) } }; pending.current = true; void flush(); } }} />

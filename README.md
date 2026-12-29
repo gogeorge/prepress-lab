@@ -7,6 +7,12 @@ There are two ways to work:
 - **Labels**: one fixed template filled from product data, with food checks. Approval and shared labels come later.
 - **Drawings**: a vector editor for any PDF, in the manner of Adobe Illustrator. Open a PDF or start blank, or turn a label into a drawing from Export. A drawing can be checked like a label once you have said which text is what.
 
+Three things it does that a drawing program does not, because it knows what is on the pack:
+
+- **Make a range**: one label becomes the same label for every product and language you choose, each laid out and checked, with all proofs in one zip.
+- **The product's text in one tap**: where a drawing says something else than 4caster, the product's words, net quantity or barcode are put into the artwork, in the style that is there.
+- **Compare with another file**: a printer's proof or an older version over the drawing, with every difference marked and the changed words next to each other.
+
 > The checks catch common mistakes. They do not make a label or a pack legal: a qualified person must read every one before it is printed or sold. The export asks for that person's name.
 
 ## Run it
@@ -54,6 +60,7 @@ If step 4 or 5 fails, exports have to move to a server. The app already allows t
 - **A label is a JSON document** (`src/model/types.ts`): size, language, inks, a copy of the product, the edits, and panels of blocks linked to product fields. The product is never overwritten: an edit sits on top of it, so every field can say where its value came from and when it last changed.
 - **Changes in 4caster** are offered on the label ("Update the label") and never applied silently.
 - **Food checks** (`src/rules/`) run as prepress rules next to the print checks. The allergen words and additive table come from choco-lab and automations.
+- **Make a range** (`src/model/range.ts`, `src/screens/MakeRange.tsx`) is on each label at Home. Size, inks, company and kind of date come from the label; texts, amounts and barcode from each product. What was typed on the label stays with its own product, except the company, which all get. Left out, and listed: labels that are there already, and languages the product has no ingredients in. Only proofs are made at once, because a print file needs a person's name for each.
 - **Fixed wording** (`src/model/strings.ts`) for nutrition rows, dates, additive categories, sweeteners, aspartame and polyols is quoted from Regulation (EU) No 1169/2011 in English, Romanian, Bulgarian and Greek. Tests pin it. The 2011 text was used, so check later corrections. Storage, lot, origin and "may contain" have no prescribed wording; have a native speaker read them.
 - **The date** can include the day, only the month or year ("best before end"), or be "use by". Each uses the regulation's own phrase.
 - **Text is laid out 16 times larger** and scaled down (`src/label/LabelCanvas.tsx`), because some browsers round letter widths at label sizes and the PDF would show uneven spaces.
@@ -95,6 +102,7 @@ The rules are the ones labels use, run once for each language on the pack. On to
 | The barcode does not scan, or differs from its digits or the product | Error |
 | The barcode number is also on another label or drawing on this device, and not for the same product | Warning |
 
+- **Where the artwork differs from the product, one tap puts it right** (`src/check/fill.ts`): name, subtitle, ingredients, storage, net quantity and barcode, not the nutrition table. The heading, the traces and what stands behind them are left alone, allergens stand out the way they already did, and undo takes it back. It is not offered where it could spoil something: text that is a picture, shapes or locked, a statement right behind the ingredients that might be overwritten, bars that lie on their side, or digits under a barcode that are shapes nobody marked.
 - **What could not be checked is listed too**, under "Not checked", and again in Export with what was: pictures, letters turned into shapes, texts nobody marked, fonts without a letter to measure. For shapes and pictures, type what they say.
 - **Each number says where it comes from**: the regulation, a standard, the printer or our default.
 - **One barcode, two products** is also checked on labels. Whether it is the same product goes by the one chosen from 4caster, or by its name when typed, so a copy whose words were changed still counts as the same. It is a warning, because the studio cannot tell which of the two is wrong. A drawing is compared by the numbers found when it was last open; those with none are counted under "Not checked".
@@ -108,8 +116,13 @@ The rules are the ones labels use, run once for each language on the pack. On to
 | `read.ts`, `words.ts`, `parse.ts` | Reading order; headings and nutrients in four languages; amounts, percentages and tables |
 | `suggest.ts`, `fromLabel.ts`, `TagFields.tsx`, `FoodPanel.tsx` | The three ways to mark a text: suggestions, from a label, by hand |
 | `emphasis.ts`, `compare.ts`, `inks.ts`, `space.ts`, `barcode.ts`, `codes.ts`, `src/rules/sharedCode.ts` | The checks in the table above |
+| `fill.ts` | Puts the product's text, net quantity or barcode into the artwork |
 | `measure.ts`, `decode.ts` | Heights of letters from their outlines; reading a barcode with ZXing, loaded only when there is one |
 | `place.ts` | The one place where points from the bottom left become millimetres from the top left |
+
+### Compare with another file
+
+**Checks → Compare with another file** takes a PDF or another drawing on the device. Both are drawn at the same size and compared dot by dot; the words come from the files (`src/compare/`). Each difference is shown side by side, with the words that changed marked. Words that only moved along because something before them changed are listed apart. Finished size, inks and the number in the barcode are compared too. A file of another size, such as a proof with marks around it, is laid over the drawing by its middle.
 
 ### Packs
 
@@ -200,5 +213,7 @@ Comes from npm, at exactly `0.3.0`. A new version can add checks, and with them 
 - In a drawing, one line of text can only be one thing. If the ingredients and the storage text share a line, split them first.
 - A drawing only knows where a pack folds once it has a die line with named panels. Without one, and unless each page is one side, look yourself whether the name and the net quantity are seen together.
 - Whether a space for the packing line is large enough is not checked, only that it is empty and, for a net quantity from the product, high enough for its figures.
+- Comparing two files can miss a difference too fine for about 10 dots to the mm, and only looks inside the cut. A proof at another scale, or not in the middle of its sheet, shows up as different everywhere.
+- Text put in from the product can need more or fewer lines than there were. Nothing below it moves, so look at the space.
 - Barcode contrast is estimated, and scanning one on screen is not the same as scanning the printed pack.
 - No PDF/X-4 yet: it needs the printer's ICC profile.

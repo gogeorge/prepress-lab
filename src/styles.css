@@ -489,8 +489,8 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .coded { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
 .coded .check { margin: 0; }
 .tagging > summary, .coverage summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
-.tagging > summary::before, .coverage summary::before { content: "›"; width: 16px; height: 16px; line-height: 14px; text-align: center; margin-right: 4px; transition: transform 0.1s; }
-.tagging[open] > summary::before, .coverage details[open] > summary::before { transform: rotate(90deg); }
+.tagging > summary::before, .coverage summary::before, .moved > summary::before { content: "›"; width: 16px; height: 16px; line-height: 14px; text-align: center; margin-right: 4px; transition: transform 0.1s; }
+.tagging[open] > summary::before, .moved[open] > summary::before, .coverage details[open] > summary::before { transform: rotate(90deg); }
 .sheet .coverage { padding: 0; }
 .coverage h3 { font-size: 1rem; margin-bottom: 4px; }
 .coverage li { font-size: 0.9rem; color: var(--muted); padding: 5px 0; overflow-wrap: anywhere; }
@@ -575,3 +575,34 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .asked { display: grid; gap: 6px; }
 .asked-from { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 10px; padding-left: 14px; border-left: 2px solid var(--line); }
 @media (max-width: 480px) { .asked-from { grid-template-columns: minmax(0, 1fr); } }
+
+/* Two versions laid over each other. */
+.sheet.broad { width: min(1040px, 100vw); max-height: 92dvh; }
+.food-head { display: flex; flex-wrap: wrap; gap: 8px; }
+.food-head .hint { flex: 1 1 100%; }
+.overlay { position: relative; line-height: 0; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.overlay img { width: 100%; }
+.spot { position: absolute; padding: 0; background: rgb(168 38 31 / 0.08); border: 0; outline: 2px solid var(--error); outline-offset: 2px; border-radius: 2px; cursor: pointer; }
+.spot::after { content: ""; position: absolute; inset: -8px; }
+.spot[aria-pressed="true"] { outline-width: 4px; }
+.facts { display: grid; gap: 4px; font-size: 0.9rem; }
+.facts li { padding: 8px 14px; border-radius: 14px; background: var(--surface); overflow-wrap: anywhere; }
+.facts .other { background: var(--warn-bg); color: var(--warn); }
+.changes { display: grid; gap: 12px; padding: 0; list-style: none; }
+.changes li { display: grid; gap: 10px; justify-items: start; padding: 16px; border-radius: 20px; background: var(--surface); scroll-margin: 12px; }
+.changes li.on { box-shadow: 0 0 0 2px var(--text); }
+.changes h3 { font-size: 1rem; font-weight: 600; }
+.changes .grid { width: 100%; }
+.changes figure { margin: 0; min-width: 0; }
+.changes img { max-width: 100%; max-height: 200px; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.changes mark { background: var(--accent-soft); color: inherit; font-weight: 600; border-radius: 4px; padding: 0 2px; }
+.moved summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+.moved .changes { margin-top: 10px; }
+.changes p { margin-top: 6px; overflow-wrap: anywhere; }
+
+/* Several products at once, and the labels made from them. */
+.products button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--text); }
+.products .status { justify-self: start; }
+.stack-small details ul { padding: 0 0 8px 16px; }
+.stack-small summary { min-height: 32px; cursor: pointer; }
+progress { width: 100%; accent-color: var(--text); }

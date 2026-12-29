@@ -29,7 +29,7 @@ function Thumb({ id, size: [w, h] }: { id: string; size: readonly [number, numbe
 }
 
 /** `at`: labels, drawings, or both. */
-export function Home({ at, onOpen, onNew, onPack, onDraw }: { at: Place; onOpen: (id: string) => void; onNew: () => void; onPack: () => void; onDraw: (id: string) => void }) {
+export function Home({ at, onOpen, onNew, onPack, onDraw, onRange }: { at: Place; onRange: (id: string) => void; onOpen: (id: string) => void; onNew: () => void; onPack: () => void; onDraw: (id: string) => void }) {
   const [labels, setLabels] = useState<LabelDoc[]>();
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [blank, setBlank] = useState(false);
@@ -130,6 +130,7 @@ export function Home({ at, onOpen, onNew, onPack, onDraw }: { at: Place; onOpen:
                 </button>
                 <span className="label-more">
                   <button type="button" className="link" onClick={() => void copy(d)}>Copy</button>
+                  <button type="button" className="link" onClick={() => onRange(d.id)}>Make a range</button>
                   <button type="button" className="link" onClick={() => void remove(d)}>Delete</button>
                 </span>
               </li>

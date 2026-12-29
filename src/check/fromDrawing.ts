@@ -21,12 +21,13 @@ import { sameCode } from "../rules/sharedCode";
 import { codeNode, codesOn, digitsOf, type Scan } from "./barcode";
 import { languageDifferences, productDifferences, type OnPack, type PackText } from "./compare";
 import { emphasisIn } from "./emphasis";
+import { FILLED, fillCode, fillText } from "./fill";
 import { inkChecks, inksOf } from "./inks";
 import type { Sizes } from "./measure";
 import type { Printer } from "../model/printer";
 import { readNets, readNutrition, type Net } from "./parse";
 import { boxPt, rectMm, toMm } from "./place";
-import { part, readText, textOf, type Reading } from "./read";
+import { linesIn, part, readText, textOf, type Reading } from "./read";
 import { inBox, prints } from "./space";
 import { afterHeading, languageOf, mayContainIn } from "./words";
 
@@ -206,7 +207,7 @@ export function checkPack(pack: Pack): PackResult {
   const bare = product && !Object.keys(product.translations).length;
   const useBy = food.date ?? (locales.some((l) => { const lead = STRINGS[l].useBy.split(":")[0]!.toLowerCase(); return said.get(l)!.text.bestBefore?.toLowerCase().startsWith(lead); }) ? "useBy" : undefined);
 
-  const findings = new Merged(locales);
+  const findings = new Merged(locales, page);
   const shapes = notReadable(page, engine).some((u) => /turned into outlines/.test(u.text));
   for (const l of locales) {
     const s = said.get(l)!;
@@ -258,7 +259,7 @@ export function checkPack(pack: Pack): PackResult {
       const text = Object.fromEntries(Object.entries(s.text).filter(([f]) => sure(f as FieldKey))) as OnPack["text"];
       const whole = sure("ingredients");
       for (const d of productDifferences({ ...label, edits: {} }, { text, net: s.net, nutrition: sure("nutrition") ? s.nutrition : undefined, mayContain: whole ? s.may : undefined }))
-        findings.add(l, "pack.product", "warn", d.field, d.text, get(d.field === "mayContain" ? (get("mayContain", l).length ? "mayContain" : "ingredients") : d.field, l).flatMap((r) => r.ids), undefined);
+        findings.add(l, "pack.product", "warn", d.field, d.text, get(d.field === "mayContain" ? (get("mayContain", l).length ? "mayContain" : "ingredients") : d.field, l).flatMap((r) => r.ids), undefined, FILLED.has(d.field) ? (p) => fillText(p, engine, d.field, l, product) : undefined);
       const firm = food.company?.split(/[,\n]/)[0]?.trim();
       if (firm && s.text.operator && sure("operator") && !s.text.operator.toLowerCase().includes(firm.toLowerCase())) findings.add(l, "pack.product", "warn", "operator", `Food business: the pack has “${s.text.operator}”, but this drawing is for “${firm}”.`, get("operator", l).flatMap((r) => r.ids), undefined);
       if (product.translations[l]?.storage?.trim() && state("storage", l) === "missing") findings.add(l, "pack.product", "warn", "storage", "Storage: the product has a text for it, but nothing on the pack is marked as it.", [], undefined);
@@ -304,20 +305,27 @@ function wording(i: Issue, product: boolean, code: boolean, shapes: boolean): st
   return t.replace(/ Name it, or mark the word with \*asterisks\*.*$/, " Name it there.");
 }
 
+type Fill = (p: PageModel) => PageModel | undefined;
 /** The same finding in several languages is one line, that names them. */
 class Merged {
-  private readonly all = new Map<string, { rule: string; level: "error" | "warn"; node: string; text: string; ids: string[]; source: string | undefined; locales: Locale[] }>();
-  constructor(private readonly locales: readonly Locale[]) {}
-  add(l: Locale, rule: string, level: "error" | "warn", node: string, text: string, ids: readonly string[], source: string | undefined): void {
+  private readonly all = new Map<string, { rule: string; level: "error" | "warn"; node: string; text: string; ids: string[]; source: string | undefined; locales: Locale[]; fixes: Fill[] }>();
+  constructor(private readonly locales: readonly Locale[], private readonly page: PageModel) {}
+  add(l: Locale, rule: string, level: "error" | "warn", node: string, text: string, ids: readonly string[], source: string | undefined, fix?: Fill): void {
     const key = `${rule}/${node}/${level}/${text}`;
     const had = this.all.get(key);
-    if (had) { if (!had.locales.includes(l)) had.locales.push(l); had.ids.push(...ids); } else this.all.set(key, { rule, level, node, text, ids: [...ids], source, locales: [l] });
+    if (had) { if (!had.locales.includes(l)) had.locales.push(l); had.ids.push(...ids); if (fix) had.fixes.push(fix); } else this.all.set(key, { rule, level, node, text, ids: [...ids], source, locales: [l], fixes: fix ? [fix] : [] });
   }
   checks(only: (ids: readonly string[]) => string[]): Check[] {
     return [...this.all].map(([key, f]) => {
       const every = f.locales.length === this.locales.length;
       const title = TITLES[f.rule] ?? issueTitle(f.rule);
-      return { id: `${key}/${f.locales.join()}`, level: f.level, title: every ? title : `${title} (${f.locales.map(lang).join(", ")})`, text: f.text, ids: only(f.ids), ...(f.source ? { source: f.source } : {}) };
+      const all = (p: PageModel) => f.fixes.reduce((q, one) => one(q) ?? q, p);
+      // Tried here, so that it is only offered where it does something.
+      const after = f.fixes.length ? all(this.page) : this.page;
+      const rows = (p: PageModel) => linesIn(p, p.objects.filter((o): o is TextObj => o.kind === "text" && !o.hidden && o.tag?.field === f.node)).flat().length;
+      const more = after === this.page ? 0 : rows(after) - rows(this.page);
+      const fix = after === this.page ? undefined : { label: `Use the product’s ${f.node === "net" ? "quantity" : "text"}${more > 0 && f.node !== "net" ? `, ${more} ${more === 1 ? "line" : "lines"} longer` : ""}`, run: all };
+      return { ...(fix ? { fix } : {}), id: `${key}/${f.locales.join()}`, level: f.level, title: every ? title : `${title} (${f.locales.map(lang).join(", ")})`, text: f.text, ids: only(f.ids), ...(f.source ? { source: f.source } : {}) };
     });
   }
 }
@@ -568,7 +576,8 @@ function barcodes(page: PageModel, engine: Engine, codes: Array<{ c: ReturnType<
     if (seen && !scan?.light) read++;
     if (seen && digits && !sameCode(seen, digits)) checks.push({ id: `pack.digits/${c.key}`, level: "error", title: "Barcode and its digits differ", text: `The bars say ${seen}, but the digits printed with them are ${digits}.`, ids });
     const value = seen ?? digits;
-    if (value && product?.ean && !sameCode(value, product.ean)) checks.push({ id: `pack.ean/${c.key}`, level: "error", title: "Barcode of another product", text: `The barcode is ${value}, but the product has ${product.ean}.`, ids });
+    const redraw = (ean: string) => { const run = (p: PageModel) => fillCode(p, engine, c.key, ean, scan); return run(page) ? { fix: { label: `Draw ${ean} instead`, run: (p: PageModel) => run(p) ?? p } } : {}; };
+    if (value && product?.ean && !sameCode(value, product.ean)) checks.push({ id: `pack.ean/${c.key}`, level: "error", title: "Barcode of another product", text: `The barcode is ${value}, but the product has ${product.ean}.`, ids, ...redraw(product.ean) });
     if (value && !product?.ean) unread.push({ text: `Barcode number: ${value} was not compared with a product, because ${product ? "the product has no EAN" : "no product is chosen"}.`, ids });
   }
   if (codes.length) ran.push(`Barcode: size, clear space and contrast${read ? ", and scanned from the drawing" : ""}`);
