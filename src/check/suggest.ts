@@ -4,7 +4,7 @@ import { LOCALISED, type Locale, type ProductSnapshot } from "../model/types";
 import { findENumbers, normalise } from "../rules/content";
 import { readNets } from "./parse";
 import { linesIn, textOf, type Line } from "./read";
-import { headingOf, languageOf, rowsIn, startsIn } from "./words";
+import { codeOf, headingOf, languageOf, rowsIn, startsIn, surelyEnglish } from "./words";
 
 export interface Suggestion {
   /** Stays the same while the texts do, so that "No" is remembered. */
@@ -66,7 +66,7 @@ export function suggest(page: PageModel, product?: ProductSnapshot): Suggestion[
   // One piece can hold several things under each other: a heading, or another size, starts the next.
   const parts: Line[][] = pieces.flatMap((b) => b.reduce<Line[][]>((all, l) => {
     const cur = all.at(-1);
-    if (!cur || headingOf(l.text) || l.size > 1.2 * cur.at(-1)!.size || l.size < cur.at(-1)!.size / 1.2) all.push([l]); else cur.push(l);
+    if (!cur || headingOf(l.text) || codeOf(l.text) || l.size > 1.2 * cur.at(-1)!.size || l.size < cur.at(-1)!.size / 1.2) all.push([l]); else cur.push(l);
     return all;
   }, []));
   const rest: Array<{ p: Line[]; text: string }> = [];
@@ -75,13 +75,16 @@ export function suggest(page: PageModel, product?: ProductSnapshot): Suggestion[
     const objs = p.flatMap((l) => l.objs);
     const said = product && inProduct(text, product);
     if (said) { add(objs, said, text, "The same as in the product"); continue; }
-    const h = headingOf(text);
-    const lang = languageOf(text);
+    const code = codeOf(text);
+    const h = headingOf(text.slice(code?.end));
+    const lang = code?.locale ?? languageOf(text);
     if (h) {
-      const locale = lang && startsIn(text, h.field, lang) ? lang : h.locale;
+      const locale = code?.locale ?? (lang && startsIn(text, h.field, lang) ? lang : h.locale);
       add(objs, { field: h.field, ...(LOCALISED.has(h.field) || h.field === "mayContain" ? { locale } : {}) }, text, "It starts with the words for it");
       continue;
     }
+    // What stands behind the code of a language, and is not a heading, is the name in that language.
+    if (code && text.length < 140 && !have.has(`name/${code.locale}`) && !out.some((s) => s.tag.field === "name" && s.tag.locale === code.locale)) { add(objs, { field: "name", locale: code.locale }, text, "It follows the code of a language"); continue; }
     const nets = readNets(text);
     const bare = normalise(nets.reduce((t, n) => t.replace(n.text, " "), text)).replace(/[^\p{L}]/gu, " ").trim();
     if (nets[0] && (/^[e℮]?$/.test(bare) || (text.length < 45 && NET_WORDS.test(bare)))) { add(objs, { field: "net" }, text, "An amount with a unit"); continue; }
@@ -89,10 +92,17 @@ export function suggest(page: PageModel, product?: ProductSnapshot): Suggestion[
     if (COMPANY.test(text) && text.length > 12) { add(objs, { field: "operator" }, text, "The name of a company"); continue; }
     rest.push({ p, text });
   }
+  // "Lot:" is English and Romanian. Where nothing else is surely English, it is in the language of the rest.
+  const weak = (s: Suggestion) => s.tag.locale === "en" && !surelyEnglish(s.text);
+  const sure = [...new Set([...page.objects.flatMap((o) => o.tag?.locale ?? []), ...out.filter((s) => !weak(s)).flatMap((s) => s.tag.locale ?? [])])];
+  if (sure.length === 1) for (const s of out) if (weak(s) && startsIn(s.text, s.tag.field, sure[0]!)) { s.tag = { ...s.tag, locale: sure[0]! }; s.key = `${s.tag.field}/${sure[0]}/${s.ids[0]}`; }
   // The name has no words that give it away. On most packs it is large.
   if (![...have, ...out.map((s) => `${s.tag.field}/`)].some((k) => k.startsWith("name/"))) {
     const big = rest.filter((r) => /\p{L}{3}/u.test(r.text) && r.text.length < 80).sort((a, b) => b.p[0]!.size - a.p[0]!.size)[0];
-    const locale = big && languageOf(big.text);
+    let locale = big && languageOf(big.text);
+    // Words that could be any language are in the one the rest of the pack is in.
+    const others = [...new Set([...page.objects.flatMap((o) => o.tag?.locale ?? []), ...out.flatMap((s) => s.tag.locale ?? [])])];
+    if (big && locale === "en" && others.length === 1 && !surelyEnglish(big.text)) locale = others[0];
     if (big) add(big.p.flatMap((l) => l.objs), { field: "name", ...(locale ? { locale } : {}) }, big.text, "The largest text", true);
   }
   return out;
@@ -123,11 +133,14 @@ function barcode(free: readonly Obj[], add: (o: readonly Obj[], tag: Tag, text: 
     groups.push({ objs: [...near.flatMap((g) => g.objs), b.o], n: b.n + near.reduce((n, g) => n + g.n, 0) });
   }
   const digits = free.filter((o): o is TextObj => o.kind === "text" && /^[\d\s>]+$/.test(textOf(o)) && /\d/.test(textOf(o)));
+  // The ">" beside a barcode only shows how much space to leave.
+  const arrows = free.filter((o): o is TextObj => o.kind === "text" && /^\s*[<>]\s*$/.test(textOf(o)));
   const used = new Set<Obj>();
   for (const g of groups.filter((g) => g.n >= 20)) {
     const near = digits.filter((d) => overlaps(grow(boundsOf(g.objs), 4 * PT_PER_MM), bounds(d)));
     near.forEach((d) => used.add(d));
-    add([...g.objs, ...near], { field: "ean" }, near.map(textOf).join("").replace(/\s/g, "") || "Bars", "Thin bars side by side");
+    const hints = arrows.filter((d) => overlaps(grow(boundsOf([...g.objs, ...near]), 4 * PT_PER_MM), bounds(d)));
+    add([...g.objs, ...near, ...hints], { field: "ean" }, near.map(textOf).join("").replace(/[\s<>]/g, "") || "Bars", "Thin bars side by side");
   }
   for (const d of digits) {
     const n = textOf(d).replace(/\D/g, "");

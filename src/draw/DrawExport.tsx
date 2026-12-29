@@ -5,14 +5,15 @@ import { Sheet } from "../ui/Sheet";
 import type { Whole } from "../check/run";
 import { Coverage } from "./ChecksPanel";
 
-export function DrawExport({ drawing, check, pages, make, picture, onClose, onExported }: {
-  drawing: Drawing; check: () => Promise<Whole>; pages: number; make: () => Promise<Uint8Array>; picture: (dpi: number, clear: boolean) => Promise<Blob>; onClose: () => void; onExported: (r: Drawing["exports"][number]) => void;
+export function DrawExport({ drawing, check, pages, make, picture, handoff, onClose, onExported }: {
+  drawing: Drawing; check: () => Promise<Whole>; pages: number; make: () => Promise<Uint8Array>; picture: (dpi: number, clear: boolean) => Promise<Blob>; handoff: (by: string, whole: Whole, pdf: Uint8Array, name: string) => Promise<Uint8Array>; onClose: () => void; onExported: (r: Drawing["exports"][number]) => void;
 }) {
   const [whole, setWhole] = useState<Whole>();
   const errors = whole?.checks.filter((c) => c.level === "error").length ?? 0;
   const warnings = whole?.checks.filter((c) => c.level === "warn").length ?? 0;
-  const [kind, setKind] = useState<"print" | "proof" | "png">("print");
-  const proof = kind !== "print";
+  const [kind, setKind] = useState<"print" | "handoff" | "proof" | "png">("print");
+  // Neither goes to print, so nobody has to sign for it.
+  const proof = kind === "proof" || kind === "png";
   const [dpi, setDpi] = useState(300);
   const [clear, setClear] = useState(false);
   const [reviewer, setReviewer] = useState("");
@@ -32,7 +33,8 @@ export function DrawExport({ drawing, check, pages, make, picture, onClose, onEx
       const data = kind === "png" ? await picture(dpi, clear) : ((await make()) as Uint8Array<ArrayBuffer>);
       const [w, h] = drawing.sizeMm;
       const base = drawing.title.normalize("NFC").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-").trim().slice(0, 80) || "Drawing";
-      const f = kind === "png" ? new File([data], `${base} ${w}x${h}.png`, { type: "image/png" }) : new File([data], `${base} ${w}x${h}${proof ? "-proof" : ""}.pdf`, { type: "application/pdf" });
+      let f = kind === "png" ? new File([data], `${base} ${w}x${h}.png`, { type: "image/png" }) : new File([data], `${base} ${w}x${h}${proof ? "-proof" : ""}.pdf`, { type: "application/pdf" });
+      if (kind === "handoff") f = new File([(await handoff(reviewer.trim(), whole!, data as Uint8Array, f.name)) as Uint8Array<ArrayBuffer>], f.name.replace(/\.pdf$/, ".zip"), { type: "application/zip" });
       setMade(f);
       if (!proof) {
         onExported({ at: new Date().toISOString(), by: reviewer.trim(), file: f.name });
@@ -52,10 +54,10 @@ export function DrawExport({ drawing, check, pages, make, picture, onClose, onEx
       <Sheet title="Your file is ready" onClose={onClose}>
         <div ref={result} tabIndex={-1} className="stack" data-testid="export-done">
           <p className="filename">{made.name}</p>
-          <p className="muted">{Math.max(1, Math.round(made.size / 1024))} kB{made.type === "image/png" ? ". A picture in screen colours, not for print." : `${pages > 1 ? `, ${pages} pages` : ""}. Text and shapes can still be edited in Illustrator.`}</p>
+          <p className="muted">{Math.max(1, Math.round(made.size / 1024))} kB{made.type === "image/png" ? ". A picture in screen colours, not for print." : made.type === "application/zip" ? ". Holds the PDF to print, a proof, and a page that lists the checks." : `${pages > 1 ? `, ${pages} pages` : ""}. Text and shapes can still be edited in Illustrator.`}</p>
           <div className="row">
             {canShare(made) && <button type="button" className="btn primary" onClick={() => void share(made).catch(() => setProblem("The share sheet could not open. Save the file instead."))}>Share</button>}
-            <button type="button" className={canShare(made) ? "btn" : "btn primary"} onClick={() => download(made)}>{made.type === "image/png" ? "Save picture" : "Save PDF"}</button>
+            <button type="button" className={canShare(made) ? "btn" : "btn primary"} onClick={() => download(made)}>{made.type === "image/png" ? "Save picture" : made.type === "application/zip" ? "Save file" : "Save PDF"}</button>
           </div>
           {problem && <p className="bad" role="alert">{problem}</p>}
           {coverage}
@@ -68,6 +70,7 @@ export function DrawExport({ drawing, check, pages, make, picture, onClose, onEx
       <div className="stack">
         <div className="choices" role="radiogroup" aria-label="What is the file for?">
           <label className="choice"><input type="radio" name="kind" checked={kind === "print"} onChange={() => setKind("print")} /><span><strong>For the printer</strong><span className="muted">The colours, spot inks and fonts in the file are kept.</span></span></label>
+          <label className="choice"><input type="radio" name="kind" checked={kind === "handoff"} onChange={() => setKind("handoff")} /><span><strong>Hand-off file (.zip)</strong><span className="muted">The PDF for the printer, a proof, and a page that lists the size, the inks and the checks.</span></span></label>
           <label className="choice"><input type="radio" name="kind" checked={kind === "proof"} onChange={() => setKind("proof")} /><span><strong>Proof</strong><span className="muted">The same file, marked as a proof in its name. No sign-off needed.</span></span></label>
           <label className="choice"><input type="radio" name="kind" checked={kind === "png"} onChange={() => setKind("png")} /><span><strong>Picture (PNG)</strong><span className="muted">{pages > 1 ? "This page" : "The page"} as cut, for a website or a message. No sign-off needed.</span></span></label>
         </div>
@@ -84,7 +87,7 @@ export function DrawExport({ drawing, check, pages, make, picture, onClose, onEx
           <label className="check"><input type="checkbox" checked={read} onChange={(e) => setRead(e.target.checked)} /><span>I read the whole label{warnings ? ` and its ${warnings === 1 ? "warning" : `${warnings} warnings`}` : ""}{whole?.unread.length ? ", and what was not checked" : ""}. I know the checks here do not make it legal.</span></label>
         </>}
         {problem && <p className="bad" role="alert">{problem}</p>}
-        <button type="button" className="btn primary" disabled={busy || blocked || (!proof && !(reviewer.trim().length > 1 && read))} onClick={() => void run()}>{kind === "png" ? (busy ? "Making the picture…" : "Make picture") : busy ? "Making the PDF…" : "Make PDF"}</button>
+        <button type="button" className="btn primary" disabled={busy || blocked || (!proof && !(reviewer.trim().length > 1 && read))} onClick={() => void run()}>{kind === "png" ? (busy ? "Making the picture…" : "Make picture") : kind === "handoff" ? (busy ? "Putting it together…" : "Make hand-off file") : busy ? "Making the PDF…" : "Make PDF"}</button>
         {coverage}
         {proof && legal}
       </div>

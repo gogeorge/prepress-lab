@@ -1,5 +1,6 @@
 /** Guides, margins and columns, snapping, and lining things up. Boxes and positions are as seen on screen at 100%, in points, y down. */
 import { boundsOf, inverse, mapBox, move, mul, scaleAbout, transform, transformIn, union, viewMatrix, EMPTY, type Box, type Guide, type Mat, type Obj, type PageModel, type PageLayout, type Pt } from "./model";
+import { mapPack } from "../pack/model";
 
 export const NO_LAYOUT: PageLayout = { margins: [0, 0, 0, 0], cols: 1, rows: 1, gutter: 12 };
 export const seenBox = (page: PageModel, b: Box = page.trim): Box => mapBox(b, viewMatrix(page));
@@ -147,6 +148,7 @@ export function scaleAll(page: PageModel, k: number): PageModel {
     ...page, objects: page.objects.map((o) => transform(o, t)), media: box(page.media), bleed: box(page.bleed), trim: box(page.trim),
     ...(l ? { layout: { ...l, margins: l.margins.map((m) => m * k) as [number, number, number, number], gutter: l.gutter * k } } : {}),
     ...(page.guides ? { guides: page.guides.map((g) => ({ ...g, at: g.at * k })) } : {}),
+    ...(page.pack ? { pack: mapPack(page.pack, t) } : {}),
     ...(page.zero ? { zero: { x: page.zero.x * k, y: page.zero.y * k } } : {}),
   };
 }

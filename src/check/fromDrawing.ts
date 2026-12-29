@@ -9,20 +9,23 @@ import {
 } from "@crasi/prepress/core";
 import { toCmyk, type Check } from "../draw/edits";
 import type { Engine } from "../draw/engine";
-import { bounds, boundsOf, contains, mapBox, PT_PER_MM, strokeOf, type Obj, type PageModel, type Paint, type TextObj } from "../draw/model";
+import { bounds, boundsOf, boxCentre, contains, mapBox, PT_PER_MM, strokeOf, union, type Obj, type PageModel, type Paint, type TextObj } from "../draw/model";
 import { STRINGS } from "../model/strings";
 import { LOCALES, LOCALISED, type Allergen, type FieldEdit, type FieldKey, type FoodInfo, type LabelDoc, type Locale, type ProductSnapshot } from "../model/types";
 import { findAllergens } from "../rules/allergens";
 import { contentRules } from "../rules/content";
 import { issueMessage, issueTitle } from "../ui/issues";
+import { shapeChecks } from "../pack/checks";
+import { isUnnamed, largestFace, panelAt } from "../pack/model";
 import { codeNode, codesOn, digitsOf, sameCode, type Scan } from "./barcode";
 import { languageDifferences, productDifferences, type OnPack, type PackText } from "./compare";
 import { emphasisIn } from "./emphasis";
-import { inkChecks } from "./inks";
+import { inkChecks, inksOf } from "./inks";
 import type { Sizes } from "./measure";
+import type { Printer } from "../model/printer";
 import { readNets, readNutrition, type Net } from "./parse";
 import { boxPt, rectMm, toMm } from "./place";
-import { part, readText, type Reading } from "./read";
+import { part, readText, textOf, type Reading } from "./read";
 import { inBox, prints } from "./space";
 import { afterHeading, languageOf, mayContainIn } from "./words";
 
@@ -32,6 +35,7 @@ export interface Pack {
   at: number;
   engine: Engine;
   food?: FoodInfo | undefined;
+  printer?: Printer | undefined;
   /** Letter heights by font, and what a scanner reads. Both need a browser; without them the result says so. */
   sizes?: Sizes | undefined;
   scans?: ReadonlyMap<string, Scan> | undefined;
@@ -70,17 +74,32 @@ type State = "read" | "coded" | "dark" | "missing";
 export function checkPack(pack: Pack): PackResult {
   const { engine, at } = pack;
   const page = pack.pages[at];
-  const food = pack.food ?? {};
+  const largest = page?.pack && largestFace(page.pack);
+  // Said by hand counts first. Then the panels decide, but only once all of them are known.
+  const food: FoodInfo = { ...pack.food, ...(pack.food?.smallPack === undefined && largest?.sure ? { smallPack: largest.cm2 < 80 } : {}) };
   const checks: Check[] = [];
   const ran: string[] = [];
   const unread: Unread[] = [];
   if (!page) return { checks, ran, unread: [{ text: "This page has not been read.", ids: [] }] };
 
-  const inks = inkChecks(page, engine, food.maxInks);
+  const inks = inkChecks(page, engine, food.maxInks, pack.printer);
   checks.push(...inks.checks);
   ran.push("Inks: registration colour and one ink under several names");
-  if (food.maxInks !== undefined) ran.push(`Number of inks, against the ${food.maxInks} the printer allows`);
+  ran.push(...inks.ran);
   unread.push(...inks.unread.map((text) => ({ text, ids: [] })));
+
+  const codeBoxes = codesOn(page).map((c) => {
+    const ids = c.objs.map((o) => o.id);
+    const made = codeNode(page, engine, c, pack.scans?.get(c.key), () => undefined);
+    const z = made?.node.quietZones;
+    if (!z) return { ids, box: c.box };
+    const zone: Rect = { x: z.left.x, y: made.node.barsRect.y, width: z.right.x + z.right.width - z.left.x, height: made.node.barsRect.height };
+    return { ids, box: union(c.box, boxPt(page, made.turned ? { x: zone.y, y: zone.x, width: zone.height, height: zone.width } : zone)) };
+  });
+  const shape = shapeChecks(page, engine, codeBoxes, (f) => (FIELD_NAMES[f] ?? f).toLowerCase());
+  checks.push(...shape.checks);
+  ran.push(...shape.ran);
+  unread.push(...shape.unread);
 
   const shown = pack.pages.map((p) => p?.objects.filter((o) => !o.hidden && o.tag) ?? []);
   unread.push(...notReadable(page, engine));
@@ -160,6 +179,9 @@ export function checkPack(pack: Pack): PackResult {
       list = part(r, from, trace && trace[0] >= from ? trace[0] : r.text.length);
       list = part(list, 0, list.text.trimEnd().length);
       text.ingredients = list.text;
+      // Statements often stand right behind the list: "May contain nuts. Excessive consumption may …".
+      const after = trace && trace[0] >= from ? r.text.slice(trace[1]).trim() : "";
+      if (after) text.warnings = [text.warnings, after].filter(Boolean).join(" ");
     }
     const traces = get("mayContain", l).filter((r) => r.text);
     if (traces.length) may = [...(may ?? []), ...traces.flatMap((r) => findAllergens(r.text, l).map((m) => m.allergen))];
@@ -184,6 +206,7 @@ export function checkPack(pack: Pack): PackResult {
   const useBy = food.date ?? (locales.some((l) => { const lead = STRINGS[l].useBy.split(":")[0]!.toLowerCase(); return said.get(l)!.text.bestBefore?.toLowerCase().startsWith(lead); }) ? "useBy" : undefined);
 
   const findings = new Merged(locales);
+  const shapes = notReadable(page, engine).some((u) => /turned into outlines/.test(u.text));
   for (const l of locales) {
     const s = said.get(l)!;
     const edits: Record<string, FieldEdit> = {};
@@ -220,7 +243,7 @@ export function checkPack(pack: Pack): PackResult {
         unread.push({ text: `Allergens (${lang(l)}): ${/contains (.+?), but/.exec(i.message)?.[1]} was not found by name, but ${[...new Set(em.others)].slice(0, 5).map((w) => `“${w}”`).join(", ")} stands out from the text. Check that it names the allergen.`, ids: only(s.list!.ids) });
         continue;
       }
-      findings.add(l, i.rule, i.level, i.node, wording(i, !!product, hasCode), get(field === "ean" ? "ean" : field, l).flatMap((r) => r.ids), sourceOf(i));
+      findings.add(l, i.rule, i.level, i.node, wording(i, !!product, hasCode, shapes), get(field === "ean" ? "ean" : field, l).flatMap((r) => r.ids), sourceOf(i));
     }
     if (em) {
       const names = (w: Array<{ text: string }>) => [...new Set(w.map((x) => `“${x.text}”`))].join(", ");
@@ -261,18 +284,19 @@ export function checkPack(pack: Pack): PackResult {
   for (const d of languageDifferences(texts)) add(`pack.languages/${d.what}`, "error", `Languages disagree: ${d.what.toLowerCase()}`, `${d.text} Every language on the pack must say the same.`, d.ids);
   if (locales.length > 1) ran.push("Languages against each other: percentages, E-numbers, allergens, net quantity, nutrition");
 
-  sizeChecks(pack, page, locales, reads, coded, checks, only, ran, unread);
+  if (!page.pack) unread.push({ text: "Folds, glue and the real cut: there is no die line. Add it under Page, “Shape of the pack”.", ids: [] });
+  sizeChecks({ ...pack, food }, page, locales, reads, coded, checks, only, ran, unread);
   spaces(page, engine, food, coded, checks, only, ran, unread);
   barcodes(page, engine, printed, product, checks, ran, unread, !!pack.scans);
   return { checks, ran, unread: once(unread) };
 }
 
 /** The label rules speak about labels in the studio; say what applies to a drawing. */
-function wording(i: Issue, product: boolean, code: boolean): string {
+function wording(i: Issue, product: boolean, code: boolean, shapes: boolean): string {
   let t = issueMessage(i.rule, i.message);
   if (i.rule === "food.required") {
     t = t.replace(/ Add it once in Settings.*$/, "");
-    if (/missing\.$/.test(t)) t += " Nothing in the drawing is marked as it.";
+    if (/missing\.$/.test(t)) t += ` Nothing in the drawing is marked as it.${shapes ? " It may be among the letters that are shapes: choose those, mark them and type what they say." : ""}`;
     if (!product) t = t.replace("the product only has", "the pack only has it in");
   }
   if (i.rule === "food.barcode" && !code) t = "Nothing in the drawing is marked as the barcode.";
@@ -329,6 +353,17 @@ function notReadable(page: PageModel, engine: Engine): Unread[] {
 
 const round = (n: number, d = 1) => Math.round(n * 10 ** d) / 10 ** d;
 
+/** No common text font has small letters lower than this part of its size, so large print passes even where the font has no letter to measure. */
+const LOWEST = 0.35;
+const sizeKey = (l: NonNullable<Reading["at"][number]>) => (l.r.size * Math.hypot(l.o.m[2], l.o.m[3])).toFixed(1);
+/** "1.2 mm is below 1.2 mm" helps nobody: as many digits as it takes to see it. */
+function exactly(message: string, n: TextNode | undefined): string {
+  const h = n?.xHeightMm;
+  if (h == null) return message;
+  const d = [1, 2, 3].find((d) => Number(h.toFixed(d)) < (/below the ([\d.]+)/.exec(message) ? Number(/below the ([\d.]+)/.exec(message)![1]) : 0)) ?? 3;
+  return message.replace(/x-height [\d.]+ mm/, `x-height ${Math.max(2, d) === 2 ? h.toFixed(2) : h.toFixed(3)} mm`);
+}
+
 /** Letter heights, figure heights, and the name and quantity being seen together. */
 function sizeChecks(pack: Pack, page: PageModel, locales: Locale[], reads: Read[], coded: ReadonlySet<FieldKey>, checks: Check[], only: (ids: readonly string[]) => string[], ran: string[], unread: Unread[]): void {
   const { sizes, at } = pack;
@@ -347,6 +382,9 @@ function sizeChecks(pack: Pack, page: PageModel, locales: Locale[], reads: Read[
     // The smallest letters decide.
     let x: { mm: number | null; size: number; ratio: number | null } | undefined;
     let figure: number | null | undefined;
+    /** Letters by size, and how many of them are in a font that cannot be measured. */
+    const sizesOf = new Map<string, { known: number; dark: number }>();
+    for (const [i, l] of r.at.entries()) if (l && r.page === at && /\p{L}/u.test(r.text[i]!)) { const k = sizeKey(l); const n = sizesOf.get(k) ?? { known: 0, dark: 0 }; if (sizes?.get(l.r.font)?.x == null) n.dark++; else n.known++; sizesOf.set(k, n); }
     const known = new Set<string>();
     for (const [i, l] of r.at.entries()) {
       if (!l || r.page !== at) continue;
@@ -359,7 +397,10 @@ function sizeChecks(pack: Pack, page: PageModel, locales: Locale[], reads: Read[
       const h = sizes?.get(l.r.font);
       const size = l.r.size * scale;
       if (digit && r.field === "net") { const v = h?.figure == null ? null : h.figure * size; figure = v === null || figure === null ? null : Math.min(figure ?? Infinity, v); }
-      if (!digit) { const v = h?.x == null ? null : h.x * size; if (!x || (x.mm !== null && (v === null || v < x.mm))) x = { mm: v, size, ratio: h?.x ?? null }; }
+      // A few letters borrowed from another font, as large as the ones around them.
+      const lent = sizesOf.get(sizeKey(l));
+      if (!digit && h?.x == null && lent && lent.dark < 0.1 * lent.known) continue;
+      if (!digit) { const v = h?.x == null ? (size * LOWEST >= 1.2 ? size * LOWEST : null) : h.x * size; if (!x || (x.mm !== null && (v === null || v < x.mm))) x = { mm: v, size, ratio: h?.x ?? null }; }
     }
     if (r.page === at && !x && !figure) unmeasured++;
     const q = net && net.unit !== "pcs" ? { quantity: { value: net.value, unit: net.unit } } : {};
@@ -384,7 +425,7 @@ function sizeChecks(pack: Pack, page: PageModel, locales: Locale[], reads: Read[
       const [field, l] = i.node.split("/") as [FieldKey, Locale | ""];
       const what = `${FIELD_NAMES[field]}${l && locales.length > 1 ? ` (${lang(l)})` : ""}`;
       const could = /^Could not measure/.test(i.message);
-      const text = i.message.replace("largestSurfaceCm2 not set, assuming ≥ 80 cm²", "for a pack whose largest side is 80 cm² or more").replace(/largest surface \d+ cm² < 80 cm²/, "for a small pack").replace("x-height", "The small letters are").replace(/^The small letters are ([\d.]+ mm)(?: \(.*?\))? is below/, "The small letters are $1 high, below");
+      const text = exactly(i.message, nodes.find((n) => n.id === i.node) as TextNode | undefined).replace("largestSurfaceCm2 not set, assuming ≥ 80 cm²", "for a pack whose largest side is 80 cm² or more").replace(/largest surface \d+ cm² < 80 cm²/, "for a small pack").replace("x-height", "The small letters are").replace(/^The small letters are ([\d.]+ mm)(?: \(.*?\))? is below/, "The small letters are $1 high, below");
       checks.push({ id: `${i.rule}/${i.node}`, level: i.level, title: could ? `Could not measure: ${what}` : `${issueTitle(i.rule)}: ${what}`, text: could ? "The font in the file has no letter to measure by. Check the height of the text by hand." : text, ids: only(idsOf.get(i.node) ?? []), ...(could ? {} : { source: sourceOf(i)! }) });
     }
     ran.push("Height of the letters and of the net quantity");
@@ -397,8 +438,31 @@ function sizeChecks(pack: Pack, page: PageModel, locales: Locale[], reads: Read[
   const hasName = nodes.some((n) => (n as TextNode).role === "name");
   const hasNet = nodes.some((n) => (n as TextNode).role === "netQuantity");
   if (hasName && hasNet) {
-    const apart = runPreflight(doc, [fieldOfVisionRule]);
-    if (apart.length) checks.push({ id: "eu1169.fieldOfVision", level: "error", title: issueTitle("eu1169.fieldOfVision"), text: "The name of the food and the net quantity are on different pages. They must be on the same side of the pack, so that both are seen at once.", ids: only(apart.flatMap((i) => idsOf.get(i.node) ?? [])), source: sourceOf({ rule: "eu1169.fieldOfVision", level: "error" })! });
+    // Each piece on the panel it is on, since a text can be on the pack more than once.
+    const placed: PreflightNode[] = [];
+    let open = false;
+    pack.pages.forEach((p, i) => {
+      const faces = new Map<string, string>();
+      for (const o of p?.objects ?? []) {
+        if (o.hidden || (o.tag?.field !== "name" && o.tag?.field !== "net")) continue;
+        const on = p!.pack && panelAt(p!.pack, boxCentre(bounds(o)));
+        if (p!.pack && (!on || isUnnamed(on))) open = true;
+        const panel = on ? `${i + 1}/${on.id}` : `page ${i + 1}`;
+        if (on) faces.set(panel, `${i + 1}/${on.face ?? on.id}`);
+        placed.push({ kind: "text", id: o.id, component: "Drawing", panel, bbox: { x: 0, y: 0, width: 0, height: 0 }, inks: [], mandatory: false, role: o.tag!.field === "net" ? "netQuantity" : "name", xHeightMm: null, fontSizeMm: null, xHeightRatio: null, text: "x" });
+      }
+      for (const [name, face] of faces) placed.push({ kind: "panel", id: `panel ${name}`, component: "Drawing", name, face, rect: { x: 0, y: 0, width: 0, height: 0 }, bbox: { x: 0, y: 0, width: 0, height: 0 }, inks: [] } as PreflightNode);
+    });
+    const shaped = pack.pages.some((p) => p?.pack && p.objects.some((o) => !o.hidden && (o.tag?.field === "name" || o.tag?.field === "net")));
+    const apart = runPreflight({ ...doc, nodes: placed }, [fieldOfVisionRule]);
+    if (shaped) {
+      if (apart.length && open) unread.push({ text: "Name and net quantity must be seen at the same time. They are on different areas, and not all of those have a name yet.", ids: only(placed.map((n) => n.id)) });
+      else if (apart.length) checks.push({ id: "eu1169.fieldOfVision", level: "error", title: issueTitle("eu1169.fieldOfVision"), text: "The name of the food and the net quantity are on panels that are not seen at the same time. Put both on one side, or say under “Shape of the pack” that these panels are seen together.", ids: only(apart.map((i) => i.node)), source: sourceOf({ rule: "eu1169.fieldOfVision", level: "error" })! });
+      else if (pack.pages.some((p) => p?.pack?.source.kind === "generated" && p.pack.source.structure === "wrap")) unread.push({ text: "Name and net quantity must be seen at the same time. Only part of a round pack is seen at once, so look at that yourself. “See it folded” helps.", ids: only(placed.map((n) => n.id)) });
+      else ran.push("Name and net quantity seen together");
+      return;
+    }
+    if (apart.length) checks.push({ id: "eu1169.fieldOfVision", level: "error", title: issueTitle("eu1169.fieldOfVision"), text: "The name of the food and the net quantity are on different pages. They must be on the same side of the pack, so that both are seen at once.", ids: only(apart.map((i) => i.node)), source: sourceOf({ rule: "eu1169.fieldOfVision", level: "error" })! });
     else if (food.oneSide) ran.push("Name and net quantity seen together");
     if (!food.oneSide && !apart.length) unread.push({ text: "Name and net quantity must be on the same side of the pack. The studio does not know where this one folds, so look at that yourself.", ids: only(nodes.filter((n) => ["name", "netQuantity"].includes((n as TextNode).role ?? "")).flatMap((n) => idsOf.get(n.id) ?? [])) });
   }
@@ -467,7 +531,13 @@ function barcodes(page: PageModel, engine: Engine, codes: Array<{ c: ReturnType<
       if (bg) nodes.push({ kind: "panel", id: "behind", name: "behind", component: "Drawing", bbox: node.barsRect, rect: node.barsRect, inks: [bg], background: { ink: bg, rect: node.barsRect } });
       nodes.push(node);
       const near = new Map<string, Obj>();
-      for (const z of [node.quietZones.left, node.quietZones.right]) for (const o of inBox(page, engine, boxPt(page, flip(z)), skip).on) near.set(o.id, o);
+      // The first digit, and the ">" that guards the space on the right, belong beside the bars.
+      const isDigits = (o: Obj) => {
+        if (o.kind === "text" && /^[\s<>]+$/.test(textOf(o))) return true;
+        const r = flip(rectMm(page, bounds(o)));
+        return !!made.short && r.height < 5 && r.width < 40 && (r.y > made.short[1] - 0.3 || r.y + r.height < made.short[0] + 0.3);
+      };
+      for (const z of [node.quietZones.left, node.quietZones.right]) for (const o of inBox(page, engine, boxPt(page, flip(z)), skip).on) if (!isDigits(o)) near.set(o.id, o);
       for (const o of near.values()) nodes.push({ kind: "line", id: o.id, component: "Drawing", bbox: flip(rectMm(page, bounds(o))), inks: [], widthMm: 1 } as unknown as PreflightNode);
       const doc: PreflightDocument = { artboard: { id: "drawing", trim: turned ? [t[3], t[2]] : [t[2], t[3]], bleed: 0, safe: 0 }, inks, nodes };
       const worst = new Map<string, Issue>();
@@ -478,7 +548,11 @@ function barcodes(page: PageModel, engine: Engine, codes: Array<{ c: ReturnType<
         const had = worst.get(key);
         if (!had || mm(i.message) > mm(had.message)) worst.set(key, i);
       }
+      const plates = [...new Set(c.objs.flatMap((o) => (o.kind === "path" && o.fill ? inksOf(o, engine) : [])))];
+      if (plates.length > 1) checks.push({ id: `pack.bars-inks/${c.key}`, level: "warn", title: "Barcode in several inks", text: `The bars are printed with ${plates.join(", ")}. When the plates are slightly off, the bars get wider and may not scan. Use one dark ink, such as black alone.`, ids, source: "Our default: one ink" });
       for (const [key, i] of worst) {
+        // Said below, with the real reason.
+        if (i.rule === "gs1.contrast" && scan?.light) continue;
         if (i.rule === "gs1.contrast" && i.level === "error") contrast = true;
         const on = i.rule === "gs1.quietZone" ? [...near.keys()] : [];
         checks.push({ id: `${key}/${c.key}`, level: i.level, title: issueTitle(i.rule), text: turned ? issueMessage(i.rule, i.message).replace(" on the left", " above").replace(" on the right", " below") : issueMessage(i.rule, i.message), ids: [...ids, ...on], source: sourceOf(i)! });
@@ -488,8 +562,9 @@ function barcodes(page: PageModel, engine: Engine, codes: Array<{ c: ReturnType<
 
     if (!scan) unread.push({ text: scanned ? "Barcode: it could not be scanned here." : "Barcode: it was not scanned.", ids });
     // Weak contrast already says why it does not scan.
+    else if (scan.light) checks.push({ id: `pack.scan/${c.key}`, level: "error", title: "Barcode is light on dark", text: "The bars are lighter than what is behind them. Shop scanners look for dark bars on a light ground, so this will not scan. Print dark bars on a light box.", ids, source: "From the standard: GS1 General Specifications" });
     else if (!seen) { if (!contrast) checks.push({ id: `pack.scan/${c.key}`, level: "error", title: "Barcode does not scan", text: "The studio drew the barcode and tried to read it, and could not. Check that all its bars are there and are marked, with empty space on both sides.", ids }); }
-    if (seen) read++;
+    if (seen && !scan?.light) read++;
     if (seen && digits && !sameCode(seen, digits)) checks.push({ id: `pack.digits/${c.key}`, level: "error", title: "Barcode and its digits differ", text: `The bars say ${seen}, but the digits printed with them are ${digits}.`, ids });
     const value = seen ?? digits;
     if (value && product?.ean && !sameCode(value, product.ean)) checks.push({ id: `pack.ean/${c.key}`, level: "error", title: "Barcode of another product", text: `The barcode is ${value}, but the product has ${product.ean}.`, ids });

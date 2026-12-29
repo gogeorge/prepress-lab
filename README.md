@@ -19,7 +19,7 @@ npm run dev
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Unit tests: fields, food checks, wording, template, PDF editing, packs |
+| `npm test` | Unit tests: fields, food checks, wording, template, PDF editing, packs, die lines, folding, hand-off |
 | `npm run test:e2e` | Labels and drawings in Chromium against a mock 4caster, and again in Safari's engine |
 | `npm run build` | Type check and static build in `dist/` |
 
@@ -45,6 +45,7 @@ Safari's engine is tested on Linux, which is close to an iPhone but not the same
 5. Open the PDF on a computer. The trim box must be the exact label size, and the text must break in the same places as on a computer.
 6. Open a PDF as a drawing. Tap something, nudge it, undo with two fingers. Draw a line and check that the magnifier follows your finger. Type in a text: the words must stay in view above the keyboard.
 7. Print at 100% and measure. Scan the barcode.
+8. Make a **New pack**, open **See it folded** and turn it with a finger: it should follow without stutter.
 
 If step 4 or 5 fails, exports have to move to a server. The app already allows that: `enableAutomation()` lets `@crasi/prepress/node` drive it.
 
@@ -107,6 +108,38 @@ The rules are the ones labels use, run once for each language on the pack. On to
 | `emphasis.ts`, `compare.ts`, `inks.ts`, `space.ts`, `barcode.ts` | The checks in the table above |
 | `measure.ts`, `decode.ts` | Heights of letters from their outlines; reading a barcode with ZXing, loaded only when there is one |
 | `place.ts` | The one place where points from the bottom left become millimetres from the top left |
+
+### Packs
+
+A page can hold the shape of a pack: its cut and fold lines, and named panels (`PageModel.pack`). There are two ways to get one, both under **Page → Shape of the pack**:
+
+- **The printer's die line**, from a PDF or SVG, another page of the file, or lines already on the page. The studio groups lines that were drawn the same way and offers what each may be; a guess is called one. After that each closed area gets a name. It remembers per supplier which line was what. ARD files are not read.
+- **From sizes**: tuck-end carton, glued sleeve, wrap label, shipping case, flow wrap. **New pack** on the front page does this from a product and puts its texts on the panels. These are rules of thumb with nothing added for the board unless you type it. They are marked "Not for production until the printer confirms it", on screen and in the PDF.
+
+| Check, once there is a pack | Level |
+| --- | --- |
+| Required text or a barcode crosses a fold, a cut or the edge of a panel, or is on a panel nobody sees | Error |
+| Ink where glue has to hold (at the edge of it: warning) | Error |
+| Name and net quantity on sides that are not seen together | Error |
+| Text on its head or mirrored; background that stops at the cut, also around flaps | Warning |
+| The die line would print | Error |
+
+**See it folded** shows the pack in 3D with the artwork on it. It is a check for panels that are upside down or on the wrong side, not a picture for customers. A printer's die only folds when every panel has a name and hangs on one other; pouches with folded corners do not.
+
+**Printer** (under Page) holds what a printer asks for: inks, most ink, thinnest line, smallest text, bleed, resolution, names of the die line's inks. Each value has a source and a date. What is not filled in falls back to our own numbers, which are called that everywhere.
+
+**Hand-off file** (in Export) is a .zip with the PDF to print, a proof as a picture at its real size, and a list: size, inks, die line, warnings accepted and by whom, what could not be checked, and every number with its source.
+
+The die line is drawn in spot inks of its own that overprint. It is also on PDF layers that say what each line does (`GTS_ProcStepsType`), for machines that look there. This follows the names used for processing steps, but has not been tested against ISO 19593-1 and does not claim to conform.
+
+| Part (`src/pack/`) | What is in it |
+| --- | --- |
+| `model.ts`, `panels.ts`, `die.ts` | The pack; finding closed areas between lines; naming lines and drawing the die line |
+| `checks.ts` | Folds, glue, hidden panels, direction, the real cut |
+| `structures/` | The five packs, as pure functions from sizes to a pack |
+| `draft.ts`, `StructureForm.tsx`, `src/screens/NewPack.tsx` | From a product and sizes to a first drawing |
+| `fold.ts`, `render.ts`, `FoldedView.tsx` | Which panel hangs on which; a small WebGL renderer, loaded when the preview opens |
+| `src/model/printer.ts`, `src/export/handoff.ts` | What the printer asks for; the zip, the proof and the list |
 
 ### Everything else
 

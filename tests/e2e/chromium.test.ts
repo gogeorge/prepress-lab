@@ -237,6 +237,29 @@ it("undoes and redoes, by button and by keyboard", async () => {
   expect(await name.innerText()).toBe("Hazelnut spread with cocoa extra");
 });
 
+it("turns a product into a marked and checked draft of a carton", async () => {
+  const page = await open({ viewport: { width: 1200, height: 800 } });
+  await setCompany(page);
+  await page.getByRole("button", { name: "New pack" }).first().click();
+  await page.getByLabel("Email").fill(LOGIN.email);
+  await page.getByLabel("Password").fill(LOGIN.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: /Hazelnut spread/ }).click();
+  await page.getByLabel("Length, mm", { exact: true }).fill("100");
+  await page.getByLabel("Width, mm", { exact: true }).fill("50");
+  await page.getByRole("button", { name: "Make the draft" }).click();
+  await page.waitForSelector(".draw-layer canvas");
+  await page.getByRole("tab", { name: /^Checks/ }).click();
+  await page.getByText("What was checked").waitFor();
+  const found = (await page.locator(".side .issue").allInnerTexts()).map((t) => t.replace(/\s*\n\s*/g, " | "));
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pack-product.png` });
+  // Everything the product says is on the pack, marked, and only what a new die line always brings up is left.
+  expect(found.filter((t) => /^Fix/.test(t))).toEqual([]);
+  expect(found.filter((t) => !/draft/.test(t))).toEqual([]);
+  const ran = (await page.locator(".side .coverage details li").allTextContents()).join("; ");
+  for (const s of ["Food information in English", "Name and net quantity seen together", "Required text and barcodes against cuts", "Height of the letters"]) expect(ran).toContain(s);
+});
+
 it("shows the saved products offline even after the login has expired", async () => {
   const page = await open();
   await make(page, /Hazelnut spread/);

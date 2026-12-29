@@ -6,6 +6,7 @@ import { Shell, type Place } from "./ui/Shell";
 
 /** The PDF editor is large, so it loads when a drawing is opened. */
 const Draw = lazy(() => import("./screens/Draw"));
+const NewPack = lazy(() => import("./screens/NewPack").then((m) => ({ default: m.NewPack })));
 const read = () => location.hash.replace(/^#\/?/, "");
 
 export function App({ onUpdate }: { onUpdate: (ready: (apply: () => void) => void) => void }) {
@@ -21,15 +22,15 @@ export function App({ onUpdate }: { onUpdate: (ready: (apply: () => void) => voi
 
   const id = route.startsWith("label/") ? route.slice(6) : undefined;
   const drawing = route.startsWith("draw/") ? route.slice(5) : undefined;
-  const place: Place = route === "new" ? "labels" : route === "labels" || route === "drawings" ? route : "";
+  const place: Place = route === "new" ? "labels" : route === "pack" ? "drawings" : route === "labels" || route === "drawings" ? route : "";
   return (
     <>
       {update && !id && !drawing && <div className="banner update" role="status"><span>A new version of the studio is ready.</span><button type="button" className="btn" onClick={update}>Reload</button></div>}
       {drawing ? <Suspense fallback={<p className="muted pad">Opening…</p>}><Draw key={drawing} id={drawing} onBack={() => go("")} /></Suspense>
         : id ? <Editor key={id} id={id} onBack={() => go("")} onDraw={(n) => go(`draw/${n}`)} />
         : <Shell at={place} onGo={go}>
-          {route === "new" ? <NewLabel onBack={() => go("")} onCreated={(n) => location.replace(`#/label/${n}`)} />
-            : <Home at={place} onOpen={(n) => go(`label/${n}`)} onDraw={(n) => go(`draw/${n}`)} onNew={() => go("new")} />}
+          {route === "pack" ? <Suspense fallback={<p className="muted pad">Opening…</p>}><NewPack onBack={() => go("")} onCreated={(n) => location.replace(`#/draw/${n}`)} /></Suspense> : route === "new" ? <NewLabel onBack={() => go("")} onCreated={(n) => location.replace(`#/label/${n}`)} />
+            : <Home at={place} onOpen={(n) => go(`label/${n}`)} onDraw={(n) => go(`draw/${n}`)} onNew={() => go("new")} onPack={() => go("pack")} />}
         </Shell>}
     </>
   );

@@ -24,11 +24,11 @@ export const HEADINGS: Partial<Record<FieldKey, Words>> = {
   lot: own((l) => lead(STRINGS[l].lot), { en: ["Batch", "Lot no", "Lot number"], ro: ["Număr lot", "Nr. lot"], bg: ["Партиден номер", "Партида №"], el: ["Αριθμός παρτίδας", "Αρ. παρτίδας"] }),
   origin: own((l) => lead(STRINGS[l].origin("")), { en: ["Origin", "Produced in", "Made in", "Product of"], ro: ["Origine", "Produs în", "Fabricat în"], bg: ["Произход", "Произведено в"], el: ["Προέλευση", "Παράγεται σ", "Προϊόν"] }),
   operator: own((l) => STRINGS[l].operator, {
-    en: ["Produced by", "Manufactured by", "Made by", "Manufacturer", "Producer", "Distributed by", "Distributor", "Imported by", "Importer", "Packed by"], ro: ["Produs de", "Producător", "Fabricat de", "Importat de", "Importator", "Distribuit de", "Distribuitor", "Ambalat de"],
-    bg: ["Произведено от", "Производител", "Вносител", "Внасяно от", "Дистрибутор", "Опаковано от"], el: ["Παράγεται από", "Παραγωγός", "Παρασκευάζεται", "Παρασκευαστής", "Εισαγωγέας", "Εισάγεται από", "Διανέμεται", "Διανομέας", "Συσκευάζεται"],
+    en: ["Produced by", "Manufactured by", "Made by", "Manufacturer", "Producer", "Distributed by", "Distributor", "Imported by", "Importer", "Packed by", "Produced for", "Made for", "Manufactured for"], ro: ["Produs de", "Producător", "Fabricat de", "Importat de", "Importator", "Distribuit de", "Distribuitor", "Ambalat de", "Produs pentru", "Fabricat pentru"],
+    bg: ["Произведено от", "Производител", "Вносител", "Внасяно от", "Дистрибутор", "Опаковано от", "Произведено за"], el: ["Παράγεται από", "Παραγωγός", "Παρασκευάζεται", "Παρασκευαστής", "Εισαγωγέας", "Εισάγεται από", "Διανέμεται", "Διανομέας", "Συσκευάζεται", "Παράγεται για"],
   }),
   mayContain: own((l) => STRINGS[l].mayContain("").replace(/\s*\.$/, ""), { en: ["May contain traces", "Traces of"], ro: ["Poate contine", "Poate să conțină", "Urme de"], bg: ["Може да съдържа следи", "Следи от"], el: ["Μπορεί να περιέχει ίχνη", "Ίχνη", "Ενδέχεται να περιέχει"] }),
-  nutrition: own((l) => STRINGS[l].nutrition, { en: ["Nutrition", "Nutritional information", "Nutrition information", "Nutrition facts", "Average values"], ro: ["Informații nutriționale", "Valori nutriționale", "Declarație nutritională", "Valori medii"], bg: ["Хранителна информация", "Хранителни стойности", "Обявяване на хранителната"], el: ["Διατροφικές πληροφορίες", "Διατροφικά στοιχεία", "Θρεπτικά στοιχεία", "Διαθρεπτική"] }),
+  nutrition: own((l) => STRINGS[l].nutrition, { en: ["Nutrition", "Nutritional information", "Nutrition information", "Nutrition facts", "Nutrition value", "Nutritional value", "Average values"], ro: ["Informații nutriționale", "Valori nutriționale", "Valoare nutrițională", "Declarație nutritională", "Declarația nutrițională", "Valori medii"], bg: ["Хранителна информация", "Хранителни стойности", "Хранителна стойност", "Обявяване на хранителната"], el: ["Διατροφικές πληροφορίες", "Διατροφικά στοιχεία", "Θρεπτικά στοιχεία", "Διαθρεπτική", "Διατροφική αξία"] }),
 };
 
 /** A normalised word list as one expression, longest first, so "carbohydrates" is not read as "carbohydrate" and an "s". */
@@ -58,12 +58,20 @@ function original(text: string, n: number): number {
   while (/\p{M}/u.test(text[i] ?? "")) i++;
   return i;
 }
-/** Where the text after its heading starts: "Ingrediente: zahăr" gives the place of "zahăr". 0 without a heading and a colon. */
+const CODES: Record<string, Locale> = { RO: "ro", MD: "ro", EN: "en", GB: "en", UK: "en", IE: "en", BG: "bg", GR: "el", EL: "el", CY: "el" };
+/** The code of a language or country that many packs put in front of each text: "[RO] ", "GR, CY. | ". */
+export function codeOf(text: string): { locale: Locale; end: number } | undefined {
+  const m = /^\s*(?:[[(]\s*([A-Z]{2})(?:\s*[,/]\s*[A-Z]{2})*\s*[\])]|([A-Z]{2})(?:\s*[,/]\s*[A-Z]{2})*\s*[.:|])[\s.:|]*/.exec(text);
+  const locale = m && CODES[(m[1] ?? m[2])!];
+  return locale ? { locale, end: m![0].length } : undefined;
+}
+/** Where the text after its language code and heading starts: "[RO] Ingrediente: zahăr" gives the place of "zahăr". */
 export function afterHeading(text: string, field: FieldKey): number {
+  const from = codeOf(text)?.end ?? 0;
   const words = HEADINGS[field];
-  if (!words) return 0;
-  const m = new RegExp(`^\\s*(?:${anyOf(LOCALES.flatMap((l) => words[l]))})\\s*[:：]\\s*`, "u").exec(normalise(text));
-  return m ? original(text, m[0].length) : 0;
+  if (!words) return from;
+  const m = new RegExp(`^\\s*(?:${anyOf(LOCALES.flatMap((l) => words[l]))})\\s*[:：]\\s*`, "u").exec(normalise(text.slice(from)));
+  return from + (m ? original(text.slice(from), m[0].length) : 0);
 }
 /** The sentence that warns about traces, as places in the text. */
 export function mayContainIn(text: string): [number, number] | undefined {
@@ -105,6 +113,8 @@ export function rowsIn(text: string): Array<{ nutrient: keyof typeof ROWS; local
   return [...text.matchAll(rows)].map((m) => ({ ...rowNames.get(m[0].replace(/\s+/g, " "))!, start: m.index, end: m.index + m[0].length }));
 }
 
+/** Does it have small words only English has? Without them, Latin letters say little about the language: "DARK 62%". */
+export const surelyEnglish = (text: string) => /(?<!\p{L})(?:the|with|and|of|for|from|in|may|by|made|free)(?!\p{L})/iu.test(text);
 /** The language of a text: by its alphabet, then by letters and small words only Romanian has. */
 export function languageOf(text: string): Locale | undefined {
   const n = (re: RegExp) => text.match(re)?.length ?? 0;

@@ -1,6 +1,6 @@
 /** Runs every check on a page of a drawing, with the parts that need the page as pixels. */
 import type { DrawingPages } from "../data/store";
-import { checkPage } from "../draw/edits";
+import { checkPage, printRan } from "../draw/edits";
 import type { Engine } from "../draw/engine";
 import { bounds, grow, mapBox, overlaps, PT_PER_MM, viewMatrix, type Obj, type PageModel, type TextObj } from "../draw/model";
 import { pixels } from "../draw/raster";
@@ -25,7 +25,7 @@ async function scan(engine: Engine, index: number, page: PageModel, code: Code):
   const got = decode(px);
   const i = got?.upright ? 0 : 1;
   const mm = (v: number) => (box[i] + v / k - trim[i]) / PT_PER_MM;
-  const result: Scan = got ? { value: got.value, bars: { from: mm(got.from), to: mm(got.to), upright: got.upright } } : { value: null };
+  const result: Scan = got ? { value: got.value, bars: { from: mm(got.from), to: mm(got.to), upright: got.upright }, ...(got.light ? { light: true as const } : {}) } : { value: null };
   if (seenBefore.size > 50) seenBefore.clear();
   seenBefore.set(key, { near, scan: result });
   return result;
@@ -38,9 +38,9 @@ export async function checkDrawing(engine: Engine, d: DrawingPages, at = d.at): 
   const sizes = await measureFonts(engine, at, page, texts).catch(failed);
   const scans = new Map<string, Scan>();
   for (const c of codesOn(page)) { const s = await scan(engine, at, page, c).catch(failed); if (s) scans.set(c.key, s); }
-  const pack = checkPack({ pages: d.pages, at, engine, food: d.food, sizes, scans });
+  const pack = checkPack({ pages: d.pages, at, engine, food: d.food, printer: d.printer, sizes, scans });
   const order = { error: 0, warn: 1, info: 2 };
-  return { ...pack, checks: [...checkPage(page, engine), ...pack.checks].sort((a, b) => order[a.level] - order[b.level]) };
+  return { ...pack, ran: [...printRan(d.printer), ...pack.ran], checks: [...checkPage(page, engine, d.printer), ...pack.checks].sort((a, b) => order[a.level] - order[b.level]) };
 }
 
 export interface Whole extends PackResult { /** Page numbers, from 1, that have errors. */ errorsOn: number[] }

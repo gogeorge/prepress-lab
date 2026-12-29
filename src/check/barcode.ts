@@ -8,7 +8,7 @@ import { readText } from "./read";
 
 export interface Code { key: string; objs: Obj[]; box: Box }
 /** What a scanner made of it: the number, or null when it could not read one. */
-export interface Scan { value: string | null; /** Its width from guard to guard and where, in mm as seen; upright bars or lying ones. */ bars?: { from: number; to: number; upright: boolean } }
+export interface Scan { value: string | null; /** Its width from guard to guard and where, in mm as seen; upright bars or lying ones. */ bars?: { from: number; to: number; upright: boolean }; /** The bars are lighter than what is behind them, so only the studio could read it. */ light?: true }
 
 /** Objects tagged as the barcode, one entry for each code on the page. */
 export function codesOn(page: PageModel): Code[] {
@@ -48,7 +48,7 @@ export function barsOf(page: PageModel, engine: Engine, objs: readonly Obj[]): {
 }
 
 /** What the library's rules need to know. `turned`: the bars lie down, so width and height were swapped here. */
-export function codeNode(page: PageModel, engine: Engine, code: Code, scan: Scan | undefined, ink: (p: Paint | undefined) => string | undefined): { node: BarcodeNode; turned: boolean; paint?: Paint } | undefined {
+export function codeNode(page: PageModel, engine: Engine, code: Code, scan: Scan | undefined, ink: (p: Paint | undefined) => string | undefined): { node: BarcodeNode; turned: boolean; paint?: Paint; short?: [number, number] } | undefined {
   const digits = digitsOf(page, code.objs);
   const value = scan?.value ?? digits;
   const kind = value ? KIND[value.length] : undefined;
@@ -64,6 +64,7 @@ export function codeNode(page: PageModel, engine: Engine, code: Code, scan: Scan
   let bars: Rect;
   let heights: { barHeightMm: number; fullBarHeightMm: number } | undefined;
   let turned = lying;
+  let short: [number, number] | undefined;
   let x: number;
   const all = mapBox(code.box, toMm(page));
   if (r.length === (kind === "ean8" ? 22 : 30)) {
@@ -71,6 +72,8 @@ export function codeNode(page: PageModel, engine: Engine, code: Code, scan: Scan
     const [top, end] = [Math.min(...r.map((b) => b[1])), Math.max(...r.map((b) => b[3]))];
     x = (z - a) / spec.modules;
     bars = { x: a, y: top, width: z - a, height: end - top };
+    // Where every bar is. The digits stand past the end of it, beside the longer guard bars.
+    short = [Math.max(...r.map((b) => b[1])), Math.min(...r.map((b) => b[3]))];
     heights = { barHeightMm: Math.min(...r.map((b) => b[3] - b[1])), fullBarHeightMm: (spec.barHeightMm * x) / EAN13_X_NOMINAL_MM };
   } else if (scan?.bars) {
     const { from, to, upright } = scan.bars;
@@ -82,7 +85,7 @@ export function codeNode(page: PageModel, engine: Engine, code: Code, scan: Scan
   } else return undefined;
   const name = ink(got?.paint);
   return {
-    turned, ...(got ? { paint: got.paint } : {}),
+    turned, ...(got ? { paint: got.paint } : {}), ...(short ? { short } : {}),
     node: {
       kind: "barcode", id: `ean/${code.key}`, component: "Barcode", symbology: kind, value, magnification: x / EAN13_X_NOMINAL_MM, xDimensionMm: x, bbox: rectOf(turned ? swap(all) : all), barsRect: bars, ...heights,
       quietZones: { left: { ...bars, x: bars.x - spec.quietLeft * x, width: spec.quietLeft * x }, right: { ...bars, x: bars.x + bars.width, width: spec.quietRight * x } },

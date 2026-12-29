@@ -21,6 +21,12 @@ export async function openPdf(bytes: ArrayBuffer | Uint8Array, name: string, kno
   await saveDrawing(d, { pages: Array.from({ length: engine.pageCount }, (_, i) => (i ? null : first)), at: 0, ...(known ? { food: known.food } : {}) }, await engine.store());
   return d.id;
 }
+/** Keeps a drawing that was made here. */
+export async function keepDrawing(engine: Engine, page: PageModel, title: string, food?: FoodInfo): Promise<string> {
+  const d = fresh(title.trim() || "Drawing", page);
+  await saveDrawing(d, { pages: [page], at: 0, ...(food ? { food } : {}) }, await engine.store());
+  return d.id;
+}
 export async function blankDrawing(title: string, wMm: number, hMm: number, bleedMm: number): Promise<string> {
   const { engine, page } = await Engine.blank(wMm * PT_PER_MM, hMm * PT_PER_MM, bleedMm * PT_PER_MM);
   const d = fresh(title.trim() || "Drawing", page);

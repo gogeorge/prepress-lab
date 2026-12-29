@@ -5,6 +5,8 @@ import type { Engine } from "./engine";
 import { cells, marginBox, NO_LAYOUT, scaleAll, seenBox, zeroOf, guideAt } from "./layout";
 import { mapIn, newId, PT_PER_MM, textOf, type Guide, type PageLayout, type PageModel } from "./model";
 import type { Prefs } from "./prefs";
+import type { Printer } from "../model/printer";
+import { PrinterPicker } from "./PrinterSheet";
 import { countIn, prettyFont, replaceIn } from "./text";
 import { UNITS, type Unit } from "./units";
 
@@ -13,8 +15,8 @@ const Check = ({ label, on, onSet }: { label: string; on: boolean; onSet: (v: bo
 );
 
 /** Shown while nothing is chosen: the page and everything that helps to place things on it. */
-export function PagePanel({ page, engine, prefs, onPrefs, guide, onGuide, onPage, onPaste }: {
-  page: PageModel; engine: Engine; prefs: Prefs; onPrefs: (p: Partial<Prefs>) => void; guide: string | undefined; onGuide: (id: string | undefined) => void; onPage: (p: PageModel) => void; onPaste: (() => void) | undefined;
+export function PagePanel({ page, engine, prefs, onPrefs, guide, onGuide, onPage, onPaste, onShape, printer, onPrinter }: {
+  page: PageModel; engine: Engine; prefs: Prefs; onPrefs: (p: Partial<Prefs>) => void; guide: string | undefined; onGuide: (id: string | undefined) => void; onPage: (p: PageModel) => void; onPaste: (() => void) | undefined; onShape: () => void; printer: Printer | undefined; onPrinter: (p: Printer | undefined) => void;
 }) {
   const trim = seenBox(page);
   const [w, h] = [trim[2] - trim[0], trim[3] - trim[1]];
@@ -56,6 +58,12 @@ export function PagePanel({ page, engine, prefs, onPrefs, guide, onGuide, onPage
       <div className="grid">
         <NumField label="Scale page and artwork" name="Scale page and artwork" unit="%" value={100} min={1} max={5000} onSet={(v) => onPage(scaleAll(page, v / 100))} />
       </div>
+
+      <h3>Shape of the pack</h3>
+      <p className="hint">{page.pack ? `${page.pack.panels.length} ${page.pack.panels.length === 1 ? "panel" : "panels"}${page.pack.source.kind === "supplier" && page.pack.source.name ? `, die line from ${page.pack.source.name}` : ""}.` : "Add the die line, so that the studio knows where the pack is cut, folded and glued."}</p>
+      <div className="row"><button type="button" className="btn" onClick={onShape}>{page.pack ? "Panels and die line" : "Add the die line"}</button></div>
+
+      <PrinterPicker printer={printer} onPrinter={onPrinter} />
 
       <h3 id="measurements">Measurements</h3>
       <div className="grid">

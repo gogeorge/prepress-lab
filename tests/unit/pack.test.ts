@@ -7,12 +7,15 @@ import { checkPack, type PackResult } from "../../src/check/fromDrawing";
 import { readNets, readNutrition } from "../../src/check/parse";
 import { readText } from "../../src/check/read";
 import { suggest } from "../../src/check/suggest";
-import type { Check } from "../../src/draw/edits";
-import { duplicate, move, PT_PER_MM, textOf, transformIn, type Obj, type Paint, type Run, type Tag, type TextObj } from "../../src/draw/model";
+import { cropMarks } from "../../src/check/marks";
+import { checkPage, type Check } from "../../src/draw/edits";
+import { unsymbol } from "../../src/draw/fonts";
+import { bounds, duplicate, move, PT_PER_MM, textOf, transformIn, type Obj, type Paint, type Run, type Tag, type TextObj } from "../../src/draw/model";
 import { reflow, setText } from "../../src/draw/text";
 import { STRINGS } from "../../src/model/strings";
 import type { FoodInfo } from "../../src/model/types";
 import { emphasise } from "../../src/rules/allergens";
+import { splitIngredients } from "../../src/rules/content";
 import { Draw, K, mm, pack, spread, THREE } from "../pack";
 
 const scanned = (d: Draw, value: string | null): ReadonlyMap<string, Scan> => new Map(codesOn(d.done).map((c) => [c.key, { value }]));
@@ -55,6 +58,86 @@ describe("reading", () => {
   it("reads amounts and tables in every language", () => {
     expect(readNets("Маса нето: 1,5 кг ℮").map((n) => [n.value, n.unit])).toEqual([[1.5, "kg"]]);
     expect(readNutrition("на 100 г на 25 г Енергия 2252 kJ/539 kcal 563 kJ/135 kcal Мазнини 31 г 7,8 г от които наситени мастни киселини 5,6 г 1,4 г")?.values).toEqual({ energyKj: 2252, energyKcal: 539, fat: 31, saturates: 5.6 });
+  });
+});
+
+describe("what real packs taught", () => {
+  it("does not let a large heading pull everything under it into one piece", async () => {
+    const d = await Draw.start();
+    d.text("DARK 62%", 5, 20, undefined, { size: 50, width: 150 });
+    d.text("Ingrediente: zahăr, unt de cacao", 5, 30, undefined, { width: 80 });
+    ["Energie 2314 kJ/553 kcal", "Grăsimi 39 g", "Glucide 40 g", "Proteine 5 g", "Sare 0,07 g"].forEach((t, i) => d.text(t, 100, 30 + i * 3.5, undefined, { width: 60 }));
+    const all = suggest(d.done);
+    expect(all.find((s) => s.tag.field === "ingredients")?.tag.locale).toBe("ro");
+    expect(all.find((s) => s.tag.field === "nutrition")?.text).not.toMatch(/zahăr/);
+    // Nothing in it is English, so it is in the language of the rest.
+    expect(all.find((s) => s.tag.field === "name")?.tag.locale).toBe("ro");
+  });
+  it("takes what follows the code of a language as the name in it", async () => {
+    const d = await Draw.start();
+    d.text("[RO] Croissant cu cacao", 5, 10); d.text("[EN] Croissant with cocoa", 5, 40);
+    expect(suggest(d.done).filter((s) => s.tag.field === "name").map((s) => s.tag.locale).sort()).toEqual(["en", "ro"]);
+  });
+  it("accepts an allergen that stands out within the same ingredient, but not one that nowhere does", async () => {
+    const words = (d: Draw, parts: string) => d.text(parts, 5, 10, { field: "ingredients", locale: "en" }, { plain: true, width: 190 });
+    const d = await Draw.start();
+    words(d, "Ingredients: sugar, whey powder (MILK), salt");
+    expect(find(d.check(), "pack.emphasis")).toBeUndefined();
+    const e = await Draw.start();
+    words(e, "Ingredients: sugar, whey powder, skimmed MILK, salt");
+    expect(find(e.check(), "pack.emphasis")?.text).toContain("whey");
+  });
+  it("lets each part of a pack have its own sugar", async () => {
+    const listed = async (t: string) => { const d = await Draw.start(); d.text(t, 5, 10, { field: "ingredients", locale: "en" }, { width: 190 }); return d.check().checks.some((c) => /Listed twice/.test(c.text)); };
+    expect(await listed("Ingredients: flour, sugar, salt, cocoa filling 14%: sugar, water")).toBe(false);
+    expect(await listed("Ingredients: flour, sugar, salt, sugar")).toBe(true);
+  });
+  it("takes the finished size from crop marks, and does not call them artwork", async () => {
+    const d = await Draw.start();
+    const line = (x: number, y: number, w: number, h: number) => { const o = d.box(x, y, w || 0.001, h || 0.001); return o; };
+    const ids: string[] = [];
+    for (const x of [30, 150]) for (const y of [5, 135]) ids.push(line(x, y, 0, 10).id);
+    for (const y of [20, 130]) for (const x of [10, 155]) ids.push(line(x, y, 10, 0).id);
+    d.objects = d.objects.map((o) => { const b = bounds(o); const up = b[3] - b[1] > b[2] - b[0]; return { ...o, stroke: true, fill: "", segs: up ? [{ op: "M", x: b[0], y: b[1] }, { op: "L", x: b[0], y: b[3] }] : [{ op: "M", x: b[0], y: b[1] }, { op: "L", x: b[2], y: b[1] }] } as Obj; });
+    const c = checkPage(d.done, d.engine).find((x) => x.id === "marks")!;
+    expect(c.text).toMatch(/120 mm × 110 mm/);
+    const after = c.fix!.run(d.done);
+    expect((after.trim[2] - after.trim[0]) / PT_PER_MM).toBeCloseTo(120, 1);
+    expect(checkPage(after, d.engine).some((x) => x.id === "marks")).toBe(false);
+    d.objects = d.objects.slice(1);
+    expect(cropMarks(d.done)).toBeUndefined();
+  });
+  it("allows the first digit and the > beside the bars, but nothing else", async () => {
+    const d = await Draw.start();
+    d.ean("5941234567899", 100, 100);
+    d.text(">", 134, 126); d.box(97.5, 124, 2, 2.6, { fill: K });
+    expect(find(d.check(undefined, scanned(d, "5941234567899")), "gs1.quietZone")).toBeUndefined();
+    d.box(97.5, 110, 2, 2.6, { fill: K });
+    expect(find(d.check(undefined, scanned(d, "5941234567899")), "gs1.quietZone")).toBeDefined();
+  });
+  it("says that light bars on dark do not scan, and that bars in several inks may not", async () => {
+    const d = await Draw.start();
+    d.box(90, 90, 60, 50, { fill: { cs: "cmyk", v: [0.3, 0.7, 0, 0.8] } });
+    d.ean("5941234567899", 100, 100, { fill: { cs: "cmyk", v: [0, 0.26, 0.66, 0.1] } });
+    const r = d.check(undefined, new Map(codesOn(d.done).map((c) => [c.key, { value: "5941234567899", light: true as const }])));
+    expect(find(r, "pack.scan")?.title).toBe("Barcode is light on dark");
+    expect(find(r, "gs1.contrast")).toBeUndefined();
+    expect(find(r, "pack.bars-inks")?.level).toBe("warn");
+    expect(r.ran.join()).not.toMatch(/scanned from the drawing/);
+  });
+  it("finds a statement that stands behind the traces", async () => {
+    const d = await Draw.start();
+    d.text("Ingredients: maltitol, cocoa butter. May contain milk. Excessive consumption may produce laxative effects.", 5, 10, { field: "ingredients", locale: "en" }, { width: 190 });
+    expect(d.check().checks.filter((c) => /laxative/.test(c.text))).toEqual([]);
+  });
+  it("reads a sentence after the list as a sentence, and leaves flavouring without a percentage", () => {
+    expect(splitIngredients("sugar, flavouring. Contains gluten, milk")).toEqual(["sugar", "flavouring", "Contains gluten", "milk"]);
+    expect(splitIngredients("vit. C, sugar")).toEqual(["vit. C", "sugar"]);
+  });
+  it("reads letters a font numbers as pictures, and says so where it cannot", () => {
+    expect(unsymbol("\uf053\uf043", "SanchezCondensedBold")).toBe("SC");
+    expect(unsymbol("\uf05d", "RoyMake-Round")).toBe("\ufffd");
+    expect(unsymbol("\uf041", "Wingdings")).toBe("\ufffd");
   });
 });
 

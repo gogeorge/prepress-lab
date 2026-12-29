@@ -3,6 +3,7 @@ import { configured } from "../data/fourcaster";
 import { NumField } from "../draw/controls";
 import { boxCentre, newPath, PT_PER_MM, rectSegs, type PageModel } from "../draw/model";
 import type { DateKind, FieldKey, FoodInfo } from "../model/types";
+import { largestFace } from "../pack/model";
 import { PickProduct } from "../screens/NewLabel";
 import { Sheet } from "../ui/Sheet";
 import { FIELD_NAMES } from "./fromDrawing";
@@ -36,8 +37,9 @@ export function FoodPanel({ page, food, onPage, onFood, onShow, onBack }: {
     }
     return [...by.values()].sort((a, b) => a.at - b.at);
   }, [page]);
-  const put = (n: { [K in keyof FoodInfo]?: FoodInfo[K] | undefined }, field?: string) => onFood(Object.fromEntries(Object.entries({ ...food, ...n }).filter(([, v]) => v !== undefined && v !== false && v !== "")) as FoodInfo, field);
+  const put = (n: { [K in keyof FoodInfo]?: FoodInfo[K] | undefined }, field?: string) => onFood(Object.fromEntries(Object.entries({ ...food, ...n }).filter(([k, v]) => v !== undefined && (v !== false || k === "smallPack") && v !== "")) as FoodInfo, field);
   const coded = food.coded ?? [];
+  const largest = page.pack && largestFace(page.pack);
   const space = (field: FieldKey) => {
     const c = boxCentre(page.trim);
     const [w, h] = [12.5 * PT_PER_MM, 4 * PT_PER_MM];
@@ -95,7 +97,11 @@ export function FoodPanel({ page, food, onPage, onFood, onShow, onBack }: {
             <option value="">Not set</option><option value="day">Best before, with a day</option><option value="month">Best before end, month or year</option><option value="useBy">Use by, for perishable food</option>
           </select>
         </label>
-        <label className="check"><input type="checkbox" checked={!!food.smallPack} onChange={(e) => put({ smallPack: e.target.checked })} /><span>Small pack: its largest side is under 80 cm²</span></label>
+        {largest ? <label className="field-tag"><span className="field-name">Largest side, which decides how small text may be</span>
+          <select value={food.smallPack === undefined ? "" : food.smallPack ? "small" : "large"} onChange={(e) => put({ smallPack: e.target.value ? e.target.value === "small" : undefined })}>
+            <option value="">{largest.sure ? `From the panels: ${largest.name}, ${Math.round(largest.cm2)} cm²` : "From the panels, once all have a name"}</option><option value="small">By hand: under 80 cm²</option><option value="large">By hand: 80 cm² or more</option>
+          </select>
+        </label> : <label className="check"><input type="checkbox" checked={!!food.smallPack} onChange={(e) => put({ smallPack: e.target.checked || undefined })} /><span>Small pack: its largest side is under 80 cm²</span></label>}
         <label className="check"><input type="checkbox" checked={!!food.oneSide} onChange={(e) => put({ oneSide: e.target.checked })} /><span>Each page is one side of the pack, seen all at once</span></label>
         <NumField label="Inks the printer allows" name="Inks the printer allows" min={0} max={20} digits={0} value={food.maxInks ?? 0} onSet={(v) => put({ maxInks: v ? Math.round(v) : undefined })} />
         <p className="hint">0 means not known. Ask the printer.</p>

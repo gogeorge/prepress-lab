@@ -1,4 +1,5 @@
 import type { FieldKey, Locale } from "../model/types";
+import type { LineUse, Pack } from "../pack/model";
 import { track, type Track } from "./curves";
 
 /**
@@ -85,6 +86,10 @@ interface Base {
   /** A measurement drawn into the artwork, which is easily left in by mistake. */
   note?: true;
   tag?: Tag;
+  /** A line of a printer's drawing. `use`: what it was said to be. `from`: the page or file it was brought in from, to be taken out again if it is nothing. */
+  line?: { use?: LineUse; from?: string };
+  /** Part of the die line made here. It belongs to `pack` and is not artwork. */
+  die?: true;
 }
 export interface PathObj extends Base { kind: "path"; segs: readonly Seg[]; fill: "" | "nz" | "eo"; stroke: boolean }
 /** `c` is the character code as stored, `u` the text it stands for, `w` its width and `k` the kerning after it, in thousandths. An empty `c` is a gap. */
@@ -118,6 +123,8 @@ export interface PageModel {
   layout?: PageLayout;
   /** Where the rulers begin. */
   zero?: Pt;
+  /** The shape of the pack: where it is cut and folded, and what its panels are. In page points. */
+  pack?: Pack;
 }
 /** An upright guide has an x, a level one a y. */
 export interface Guide { id: string; axis: "x" | "y"; at: number }

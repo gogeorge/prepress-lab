@@ -1,6 +1,6 @@
 import fontkit from "@pdf-lib/fontkit";
 import { MANROPE, prettyFont, type FontSource } from "./text";
-import { EncryptedPDFError, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObject, PDFObjectCopier, PDFRawStream, PDFRef, PDFStream, type PDFPage } from "pdf-lib";
+import { EncryptedPDFError, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFObject, PDFObjectCopier, PDFRawStream, PDFRef, PDFStream, type PDFPage } from "pdf-lib";
 import { isTrue, readShading, readSpace, type Space } from "./colour";
 import { addedFont, nameText, readFont, streamBytes, type FontInfo } from "./fonts";
 import { hexOf, isArray, isName, isString, num, readOps, write } from "./lexer";
@@ -91,6 +91,32 @@ export class Engine implements FontSource {
     const d = this.lookup(key);
     const n = d instanceof PDFDict ? nameText(d.lookup(N("Name"))) : undefined;
     return n || "Layer";
+  }
+  /** A layer of the file for one step of finishing, such as "Cutting", marked so that machines can find it. The one that is there is used again. */
+  addLayer(name: string, step: string): string {
+    const [c, cat] = [this.doc.context, this.doc.catalog];
+    const dict = (d: PDFDict, k: string) => { const had = d.lookup(N(k)); if (had instanceof PDFDict) return had; const made = c.obj({}); d.set(N(k), made); return made; };
+    const list = (d: PDFDict, k: string) => { const had = d.lookup(N(k)); if (had instanceof PDFArray) return had; const made = c.obj([]); d.set(N(k), made); return made; };
+    const all = dict(cat, "OCProperties");
+    const layers = list(all, "OCGs");
+    for (const r of layers.asArray()) {
+      const g = c.lookup(r);
+      const m = g instanceof PDFDict ? g.lookup(N("GTS_Metadata")) : undefined;
+      if (r instanceof PDFRef && m instanceof PDFDict && m.lookup(N("GTS_ProcStepsType")) === N(step) && this.layerName(r.toString()) === name) return r.toString();
+    }
+    const ref = c.register(c.obj({ Type: "OCG", Name: PDFHexString.fromText(name), GTS_Metadata: { GTS_ProcStepsGroup: "Structural", GTS_ProcStepsType: step } }));
+    layers.push(ref);
+    const shown = dict(all, "D");
+    list(shown, "Order").push(ref);
+    if (shown.lookup(N("BaseState")) === N("OFF")) list(shown, "ON").push(ref);
+    this.version++;
+    return ref.toString();
+  }
+  /** What a layer says it is for, when it says so. */
+  layerStep(key: string): string | undefined {
+    const g = this.lookup(key);
+    const m = g instanceof PDFDict ? g.lookup(N("GTS_Metadata")) : undefined;
+    return m instanceof PDFDict ? nameText(m.lookup(N("GTS_ProcStepsType"))) : undefined;
   }
   imageSize(key: string): { w: number; h: number; space: string; mask: boolean; soft: boolean } | undefined {
     const s = this.lookup(key);
@@ -248,7 +274,7 @@ export class Engine implements FontSource {
     return { key: im.ref.toString(), w: im.width, h: im.height };
   }
   /** The first page of another PDF as one group, for logos and other artwork. */
-  async place(bytes: Uint8Array | ArrayBuffer): Promise<{ objects: Obj[]; box: Box }> {
+  async place(bytes: Uint8Array | ArrayBuffer): Promise<{ objects: Obj[]; box: Box; page: Boxes }> {
     const from = await Engine.open(bytes);
     const page = from.doc.getPage(0);
     // Without its page, so the other file's page tree is not copied along.
@@ -257,7 +283,7 @@ export class Engine implements FontSource {
     const seen: Obj[] = [];
     this.read(from.pageContent(0), res, { ...START, ctm: I }, seen, [], [], 0);
     const g = newId();
-    return { objects: seen.map((o) => ({ ...o, groups: [g, ...o.groups] })), box: seen.length ? boundsOf(seen) : EMPTY };
+    return { objects: seen.map((o) => ({ ...o, groups: [g, ...o.groups] })), box: seen.length ? boundsOf(seen) : EMPTY, page: from.boxes(0) };
   }
 
   // ----------------------------------------------------------------- reading
@@ -272,7 +298,7 @@ export class Engine implements FontSource {
     return out;
   }
 
-  readPage(i: number): PageModel {
+  private boxes(i: number): Boxes {
     const page = this.doc.getPage(i);
     const box = (b: { x: number; y: number; width: number; height: number }): Box => [Math.min(b.x, b.x + b.width), Math.min(b.y, b.y + b.height), Math.max(b.x, b.x + b.width), Math.max(b.y, b.y + b.height)];
     const media = box(page.getMediaBox());
@@ -280,9 +306,15 @@ export class Engine implements FontSource {
     const crop = box(page.getCropBox());
     const inside = (b: Box) => { const r = intersect(b, media); return isEmpty(r) ? media : r; };
     const trim = inside(has("TrimBox") ? box(page.getTrimBox()) : has("ArtBox") ? box(page.getArtBox()) : crop);
+    return { media, trim, bleed: inside(has("BleedBox") ? box(page.getBleedBox()) : trim), rotate: ((page.getRotation().angle % 360) + 360) % 360 };
+  }
+  readPage(i: number): PageModel {
+    const page = this.doc.getPage(i);
+    const b = this.boxes(i);
+    const { media } = b;
     const objects: Obj[] = [];
     this.read(this.pageContent(i), page.node.Resources() ?? this.doc.context.obj({}), { ...START, ctm: I }, objects, [], [], 0, media);
-    return { objects, media, trim, bleed: inside(has("BleedBox") ? box(page.getBleedBox()) : trim), rotate: ((page.getRotation().angle % 360) + 360) % 360 };
+    return { objects, ...b };
   }
 
   private read(bytes: Uint8Array, res: PDFDict, start: State, out: Obj[], layers: readonly string[], groups: readonly string[], depth: number, media?: Box): void {
@@ -847,3 +879,6 @@ export function joinText(o: TextObj, run: Run, m: Mat): TextObj | undefined {
   const runs = same ? [...o.runs.slice(0, -1), { ...last, glyphs: [...glyphs, ...next.glyphs] }] : [...o.runs.slice(0, -1), { ...last, glyphs }, next];
   return { ...o, runs };
 }
+
+/** The page itself, without what is on it. */
+export type Boxes = Pick<PageModel, "media" | "trim" | "bleed" | "rotate">;

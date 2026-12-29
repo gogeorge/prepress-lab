@@ -53,6 +53,17 @@ function readCMap(src: string): Map<number, string> {
   return map;
 }
 
+/**
+ * Some fonts number their letters as pictures: U+F041 is what older programs
+ * wrote for an A. Plain letters and digits can be told from that. Anything
+ * else there is known only to the font, so it counts as not readable.
+ */
+export function unsymbol(u: string, font: string): string {
+  return u.replace(/[\ue000-\uf8ff]/g, (ch) => {
+    const c = String.fromCharCode(ch.charCodeAt(0) - 0xf000);
+    return ch >= "\uf020" && /^[A-Za-z0-9 .,:;/%()&'-]$/.test(c) && !/ding|symbol|icon|awesome|glyph|ornament/i.test(font) ? c : "\ufffd";
+  });
+}
 const table = (encoding: string) => { const d = new TextDecoder(encoding); return Array.from({ length: 256 }, (_, i) => (i < 32 ? "" : d.decode(Uint8Array.of(i)))); };
 let tables: { win: string[]; mac: string[]; std: string[] } | undefined;
 function baseTable(name: string | undefined): string[] {
@@ -105,6 +116,7 @@ export function readFont(key: string, dict: PDFDict, ctx: PDFContext): FontInfo 
   const embedded = type === "Type3" || ["FontFile", "FontFile2", "FontFile3"].some((k) => desc instanceof PDFDict && desc.has(PDFName.of(k)));
   const uni = streamBytes(get(dict, "ToUnicode"));
   const map = uni ? readCMap(text(uni)) : new Map<number, string>();
+  for (const [c, u] of map) if (/[\ue000-\uf8ff]/.test(u)) map.set(c, unsymbol(u, name));
   const italic = /ital|obli/i.test(name);
   const info = { key, name, weight: weightOf(name), italic, embedded, subset };
 
@@ -122,7 +134,7 @@ export function readFont(key: string, dict: PDFDict, ctx: PDFContext): FontInfo 
       }
     const enc = nameText(get(dict, "Encoding"));
     const back = new Map<string, number>();
-    for (const [c, u] of map) if (u && !back.has(u)) back.set(u, c);
+    for (const [c, u] of map) if (u && u !== "\ufffd" && !back.has(u)) back.set(u, c);
     return {
       ...info, unit: 1 / 1000, editable: enc === "Identity-H" && map.size > 0,
       decode: (s) => {

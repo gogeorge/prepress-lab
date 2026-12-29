@@ -31,6 +31,10 @@ export function splitIngredients(list: string): string[] {
     if ((c === "," || c === ";") && depth === 0 && !decimal) {
       out.push(cur);
       cur = "";
+    } else if (c === "." && depth === 0 && /(?:\p{L}{4}|[)\]%])$/u.test(cur) && /^\s+\p{Lu}/u.test(list.slice(i + 1))) {
+      // A sentence ends here: "…, flavouring. Contains gluten".
+      out.push(cur);
+      cur = "";
     } else cur += c;
   }
   out.push(cur);
@@ -202,6 +206,8 @@ export const percentages: Check = (doc) => {
   const nameWords = words(title);
   const missing = splitIngredients(stripMarks(list)).filter((item) => {
     if (/\d\s*%/.test(item)) return false;
+    // Flavouring needs no percentage (Annex VIII), and "Contains milk" is not an ingredient.
+    if (/^(?:natural |natural\p{L}* )?(?:arom|flavou?r|аромат|αρωμα|contains|may contain|contine|poate contine|съдържа|може да съдържа|περιεχει|μπορει να περιεχει)/u.test(normalise(item))) return false;
     // Only the ingredient's own name, not what is in its brackets.
     return words(item.replace(/[([{].*$/s, "")).some((w) => nameWords.some((n) => same(w, n)));
   });
@@ -226,6 +232,8 @@ export const listSyntax: Check = (doc) => {
   const seen = new Map<string, string>();
   const repeated = new Set<string>();
   for (const item of splitIngredients(stripMarks(raw))) {
+    // "Filling 14%: sugar, …" starts the list of the next part, which may well have sugar in it again.
+    if (/%\s*:/.test(item)) { seen.clear(); continue; }
     const key = normalise(item.replace(/\([^)]*\)|\[[^\]]*\]/g, "").replace(/\d+([.,]\d+)?\s*%?/g, "")).replace(/[^\p{L} ]/gu, "").replace(/\s+/g, " ").trim();
     if (key.length < 3) continue;
     if (seen.has(key)) repeated.add(seen.get(key)!);

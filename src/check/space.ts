@@ -1,7 +1,7 @@
 /** What prints in a part of the page, seen from above. */
 import { toCmyk } from "../draw/edits";
 import type { Engine } from "../draw/engine";
-import { bounds, contains, fillOf, grow, mapSegs, overlaps, strokeOf, strokeWidth, type Box, type Obj, type PageModel, type Paint, type PathObj, type Pt } from "../draw/model";
+import { bounds, contains, fillOf, grow, mapSegs, overlaps, strokeOf, strokeWidth, type Box, type Obj, type PageModel, type Paint, type PathObj, type Pt, type Seg } from "../draw/model";
 import { isLineInk } from "./inks";
 
 /** Does this colour put ink on the pack? Cut and fold lines do not. */
@@ -16,10 +16,10 @@ export function prints(p: Paint | undefined, engine: Engine): boolean {
 }
 
 /** An outline as straight pieces, in page points, fine enough for this. */
-function polygons(o: PathObj): Pt[][] {
+export function polylines(segs: readonly Seg[]): Pt[][] {
   const out: Pt[][] = [];
   let cur: Pt[] = [];
-  for (const s of mapSegs(o.segs, o.m)) {
+  for (const s of segs) {
     if (s.op === "M") { cur = [{ x: s.x, y: s.y }]; out.push(cur); }
     else if (s.op === "L") cur.push({ x: s.x, y: s.y });
     else if (s.op === "C") {
@@ -29,8 +29,23 @@ function polygons(o: PathObj): Pt[][] {
   }
   return out;
 }
+const flat = new WeakMap<readonly Seg[], Pt[][]>();
+/** An outline as straight pieces. Kept, because the checks ask often. */
+export function shapeOf(segs: readonly Seg[]): Pt[][] {
+  let s = flat.get(segs);
+  if (!s) flat.set(segs, (s = polylines(segs)));
+  return s;
+}
+const drawn = new WeakMap<PathObj, Pt[][]>();
+function polygons(o: PathObj): Pt[][] {
+  let s = drawn.get(o);
+  if (!s) drawn.set(o, (s = polylines(mapSegs(o.segs, o.m))));
+  return s;
+}
+/** Is this part of the page behind the edge of a mask, so that nothing of the object shows there? */
+const masked = (o: Obj, box: Box) => o.clips.some((c) => { if (c.text || !c.segs.length) return false; const s = shapeOf(c.segs); return !edgeIn(s, box, true) && !covers(s, { x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2 }, !!c.eo); });
 /** Does a straight piece pass through the box? */
-function crosses(a: Pt, b: Pt, box: Box): boolean {
+export function crosses(a: Pt, b: Pt, box: Box): boolean {
   let [t0, t1] = [0, 1];
   for (const [p, q] of [[a.x - b.x, a.x - box[0]], [b.x - a.x, box[2] - a.x], [a.y - b.y, a.y - box[1]], [b.y - a.y, box[3] - a.y]] as const) {
     if (Math.abs(p) < 1e-12) { if (q < 0) return false; continue; }
@@ -40,8 +55,8 @@ function crosses(a: Pt, b: Pt, box: Box): boolean {
   }
   return true;
 }
-const edgeIn = (ps: Pt[][], box: Box, closed: boolean) => ps.some((p) => p.some((q, i) => (i ? crosses(p[i - 1]!, q, box) : false)) || (closed && p.length > 1 && crosses(p.at(-1)!, p[0]!, box)));
-function covers(ps: Pt[][], c: Pt, eo: boolean): boolean {
+export const edgeIn = (ps: Pt[][], box: Box, closed: boolean) => ps.some((p) => p.some((q, i) => (i ? crosses(p[i - 1]!, q, box) : false)) || (closed && p.length > 1 && crosses(p.at(-1)!, p[0]!, box)));
+export function covers(ps: Pt[][], c: Pt, eo: boolean): boolean {
   let n = 0;
   for (const p of ps) for (let i = 0; i < p.length; i++) {
     const [a, b] = [p[i]!, p[(i + 1) % p.length]!];
@@ -64,7 +79,7 @@ export function inBox(page: Pick<PageModel, "objects">, engine: Engine, box: Box
     const o = page.objects[i]!;
     if (o.hidden || skip.has(o.id)) continue;
     const half = strokeWidth(o) / 2;
-    if (!overlaps(grow(bounds(o), half), box)) continue;
+    if (!overlaps(grow(bounds(o), half), box) || (o.clips.length && masked(o, box))) continue;
     if (o.kind === "text") { if (o.tr !== 3 && [fillOf(o), strokeOf(o)].some((p) => prints(p, engine))) on.push(o); continue; }
     if (o.kind !== "path") { on.push(o); if (o.kind === "image" && contains(bounds(o), box) && plain(o, engine) && !engine.imageSize(o.xobj)?.soft) break; continue; }
     const ps = polygons(o);

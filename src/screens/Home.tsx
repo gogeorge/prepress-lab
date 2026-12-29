@@ -29,7 +29,7 @@ function Thumb({ id, size: [w, h] }: { id: string; size: readonly [number, numbe
 }
 
 /** `at`: labels, drawings, or both. */
-export function Home({ at, onOpen, onNew, onDraw }: { at: Place; onOpen: (id: string) => void; onNew: () => void; onDraw: (id: string) => void }) {
+export function Home({ at, onOpen, onNew, onPack, onDraw }: { at: Place; onOpen: (id: string) => void; onNew: () => void; onPack: () => void; onDraw: (id: string) => void }) {
   const [labels, setLabels] = useState<LabelDoc[]>();
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [blank, setBlank] = useState(false);
@@ -146,6 +146,7 @@ export function Home({ at, onOpen, onNew, onDraw }: { at: Place; onOpen: (id: st
           </div>
           <div className="row">
             <button type="button" className="btn" onClick={() => setBlank(true)}>Blank drawing</button>
+            <button type="button" className="btn" onClick={onPack}>New pack</button>
             <button type="button" className={at ? "btn primary" : "btn"} disabled={busy} onClick={() => pdf.current?.click()}>{busy ? "Opening…" : "Open a PDF"}</button>
           </div>
         </header>

@@ -8,6 +8,7 @@ import { ChecksPanel } from "../draw/ChecksPanel";
 import { inkCss, paintCss, rgbToCmyk } from "../draw/colour";
 import { IconButton } from "../draw/controls";
 import { DrawCanvas, type CanvasHandle, type FreeTool, type HandPoint, type Tool } from "../draw/DrawCanvas";
+import { dieInks, type Printer } from "../model/printer";
 import { DrawExport } from "../draw/DrawExport";
 import { isShape, toCmyk } from "../draw/edits";
 import { Engine } from "../draw/engine";
@@ -31,6 +32,9 @@ import { groupOf, TOOLS, ToolButtons, ToolSettings } from "../draw/ToolBar";
 import { loadPrefs, PREFS, savePrefs, type Prefs } from "../draw/prefs";
 import { Properties, type Edit, type Pin } from "../draw/Properties";
 import { paragraphAround, setFont, textRun } from "../draw/text";
+import { bringLines } from "../pack/die";
+import type { PackMarks } from "../pack/DieMarks";
+import { PackShape } from "../pack/PackPanel";
 import { NudgeBar, QuickBar, type Action } from "../draw/TouchBar";
 import { say, UnitContext } from "../draw/units";
 import { Out } from "../ui/Out";
@@ -90,6 +94,13 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const pictures = useRef<HTMLInputElement>(null);
   const fontFile = useRef<HTMLInputElement>(null);
   const replacing = useRef<string>(undefined);
+  /** The die line is being set up. */
+  const [shaping, setShaping] = useState(false);
+  const [marks, setMarks] = useState<PackMarks>();
+  const [panels, setPanels] = useState<ReadonlySet<string>>(new Set());
+  const [brought, setBrought] = useState(0);
+  const dieFile = useRef<HTMLInputElement>(null);
+  const pickPanels = useCallback((ids: Iterable<string>) => setPanels(new Set(ids)), []);
   /** What new shapes and texts are drawn with: the last colours chosen. */
   const style = useRef<{ fill: Paint | undefined; stroke: Paint | undefined; w: number; box?: Box }>({ fill: { cs: "cmyk", v: [0, 0, 0, 0.2] }, stroke: undefined, w: 1 });
   /** The brush has a colour of its own, so that it does not start out light grey. */
@@ -165,6 +176,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
     put({ ...d, pages: d.pages.map((p, i) => (i === d.at ? next : p)) });
   }, [history.record, put]);
   const tell = useCallback((food: FoodInfo, field?: string) => { const d = latest.current; if (!d) return; history.record(d, field); put({ ...d, food }); }, [history.record, put]);
+  const tellPrinter = (p: Printer | undefined) => { const d = latest.current; if (!d) return; history.record(d, undefined); const { printer: _p, ...rest } = d; put(p ? { ...rest, printer: p } : rest); };
   const step = useCallback((to: "past" | "future") => {
     const d = latest.current;
     const n = d && history.step(to, d);
@@ -198,7 +210,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
     const t = setTimeout(() => void checkDrawing(engine, latest.current!).then((r) => { if (on) setResult(r); }, (e: unknown) => { console.error(e); if (on) setProblem("The checks could not run on this page."); }), 250);
     return () => { on = false; clearTimeout(t); };
     // What the other pages say counts too, but they do not change while this one is open.
-  }, [page, engine, engine?.version, doc?.food]);
+  }, [page, engine, engine?.version, doc?.food, doc?.printer]);
 
   const select = useCallback((ids: Iterable<string>, into?: readonly string[]) => { setSel(new Set(ids)); if (into) setInside(into); setNode(undefined); setGuide(undefined); }, []);
   const chooseGuide = useCallback((g: string | undefined) => { setGuide(g); if (g) { setSel(new Set()); setNode(undefined); } }, []);
@@ -394,6 +406,21 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       setProblem(x instanceof Error && x.message ? x.message : "This file could not be placed.");
     }
   };
+  const addDie = async (f: File | undefined) => {
+    const e = live.current?.engine;
+    if (!f || !e) return;
+    setProblem(undefined);
+    try {
+      const svg = /\.svg$/i.test(f.name) || f.type === "image/svg+xml";
+      if (/\.ard$/i.test(f.name)) throw new Error("ARD files cannot be read here. Ask the printer for the same die line as a PDF.");
+      const got = svg ? { ...(await readSvg(await f.text())), page: undefined } : await e.place(await f.arrayBuffer());
+      const b = bringLines(now(), got.objects, { name: f.name, page: got.page });
+      if (!b.found) throw new Error("There are no lines in this file. If it is a picture or has filled shapes, ask the printer for one with strokes.");
+      change(b.page);
+      setBrought((n) => n + 1);
+      requestAnimationFrame(() => canvas.current?.fit());
+    } catch (x) { setProblem(x instanceof Error && x.message ? x.message : "This file could not be read."); }
+  };
   const addFont = async (f: File | undefined) => {
     const e = live.current?.engine;
     if (!f || !e) return;
@@ -412,6 +439,8 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       select([], []);
       setResult(undefined);
       setRule(undefined);
+      setPanels(new Set());
+      setBrought(0);
       put({ ...d, pages, at }, false);
       requestAnimationFrame(() => canvas.current?.fit());
     } catch { setProblem("This page could not be read."); }
@@ -595,14 +624,14 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       <DrawCanvas ref={canvas} engine={engine} pageIndex={doc.at} page={page} tool={tool} sel={selectedOnPage} inside={inside} several={several} keepShape={keepShape} node={node} onNode={setNode}
         onSelect={select} onChange={change} onEnter={enter} onDrawn={drawn} onText={addText} onPen={setPenPoints} onRendered={rendered}
         straight={straight} onStep={(to) => { if (step(to)) setSaid({ text: to === "past" ? "Undone" : "Done again" }); }} trial={tried} onStroke={stroke} onCut={cut} onPick={pick} onBuild={doBuild} gradient={gradient} onGradient={runGradient} onCopied={copied}
-        prefs={prefs} rule={rule} onRule={setRule} guide={guide} onGuide={chooseGuide} onCorner={() => { setTool("select"); select([]); show("props"); setTimeout(() => document.getElementById("measurements")?.scrollIntoView({ block: "start" })); }} />
+        prefs={prefs} rule={rule} onRule={setRule} guide={guide} onGuide={chooseGuide} marks={shaping && tab === "props" ? marks : undefined} onPanel={(p) => { pickPanels(p ? [p] : []); if (p) show("props"); }} onCorner={() => { setTool("select"); select([]); show("props"); setTimeout(() => document.getElementById("measurements")?.scrollIntoView({ block: "start" })); }} />
       <div className={`draw-help${(tool === "select" || tool === "hand") && !inside.length ? " idle" : penPoints || (tool !== "select" && tool !== "hand") ? "" : " away"}`}>
         {penPoints > 0 ? <>
           <button type="button" className="btn primary" disabled={penPoints < 2} onClick={() => canvas.current?.finishPen()}>Finish</button>
           <button type="button" className="btn" onClick={() => canvas.current?.dropPenPoint()}>Remove last point</button>
           <button type="button" className="btn" onClick={() => canvas.current?.cancelPen()}>Cancel</button>
         </> : tool !== "select" && tool !== "hand" ? <ToolSettings tool={tool} o={prefs.tools} onOptions={setOptions} onTool={setTool} short={!!measuring && !!rule} straight={canStraight ? straight : undefined} onStraight={setStraight}>{need && <span className="tip">{need}</span>}</ToolSettings>
-          : !inside.length ? <span className="tip">{tool === "hand" ? "Drag to move the view." : <><span className="mouse-only">Click something to change it, or drag around several things. Double-click to edit text or go into a group.</span><span className="touch-only">Tap something to change it, then drag it. Double-tap to edit text or go into a group.</span></>}</span>
+          : !inside.length ? <span className="tip">{tool === "hand" ? "Drag to move the view." : shaping && tab === "props" && marks?.panels ? "Tap a panel to say what it is. Drag to move the view." : <><span className="mouse-only">Click something to change it, or drag around several things. Double-click to edit text or go into a group.</span><span className="touch-only">Tap something to change it, then drag it. Double-tap to edit text or go into a group.</span></>}</span>
           : <><span>Inside a group</span><button type="button" className="btn" onClick={() => select([], [])}>Leave</button></>}
       </div>
       {tool === "select" && selectedOnPage.size > 0 && nudging ? <NudgeBar step={say(prefs.nudge * (bigStep ? 10 : 1), prefs.unit)} big={bigStep} onBig={() => setBigStep(!bigStep)} onMove={(x, y) => nudge(x, y, bigStep)} onDone={() => setNudging(false)} />
@@ -611,26 +640,28 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       <div className="tabs" {...sheet.row}>
         <span className="grip" aria-hidden="true" />
         <div className="tablist" role="tablist" aria-label="Drawing">
-          <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => choose("props")}>{measuring ? "Measure" : selectedOnPage.size ? "Properties" : "Page"}</button>
+          <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => choose("props")}>{measuring ? "Measure" : shaping ? "Pack" : selectedOnPage.size ? "Properties" : "Page"}</button>
           <button type="button" role="tab" aria-selected={tab === "objects"} onClick={() => choose("objects")}>Objects</button>
           <button type="button" role="tab" aria-selected={tab === "checks"} onClick={() => choose("checks")}>Checks {checks && <span className={`count ${errors ? "error" : count ? "warn" : "ok"}`}>{count || "✓"}</span>}</button>
         </div>
         <button type="button" className="step" aria-label="Undo" title="Undo" disabled={!history.can.undo} onClick={() => step("past")}><Arrow /></button>
         <button type="button" className="step" aria-label="Redo" title="Redo" disabled={!history.can.redo} onClick={() => step("future")}><Arrow flip /></button>
       </div>
-      <section key={`${tab} ${measuring ?? (selectedOnPage.size > 0)}`} className="side" role="tabpanel" aria-label={tab === "props" ? "Properties" : tab === "objects" ? "Objects" : "Checks"}>
+      <section key={`${tab} ${measuring ?? (shaping || selectedOnPage.size > 0)}`} className="side" role="tabpanel" aria-label={tab === "props" ? "Properties" : tab === "objects" ? "Objects" : "Checks"}>
         {tab === "props" && measuring && <MeasurePanel tool={measuring} page={page} sel={selectedOnPage} engine={engine} rule={rule && (rule.kind === "tape") === (measuring === "measure") ? rule : undefined} onRule={setRule} onPage={(p, ids) => { change(p); if (ids) select(ids, []); }} />}
-        {tab === "props" && !measuring && !selectedOnPage.size && <PagePanel page={page} engine={engine} prefs={prefs} onPrefs={changePrefs} guide={guide} onGuide={chooseGuide} onPage={change} onPaste={clipboard && paste} />}
-        {tab === "props" && !measuring && selectedOnPage.size > 0 && <Properties engine={engine} page={page} sel={selectedOnPage} depth={inside.length} typing={typing} keepShape={keepShape} onKeepShape={setKeepShape} node={node} onNode={setNode} apply={apply} select={select}
+        {tab === "props" && !measuring && shaping && <PackShape key={doc.at} inks={dieInks(doc.printer)} engine={engine} page={page} pages={doc.pages.length} at={doc.at} sel={selectedOnPage} picked={panels} onPick={pickPanels} onPage={change} onSelect={(ids) => { setTool("select"); select(ids, []); }} onMarks={setMarks} onFile={() => dieFile.current?.click()} onBack={() => { setShaping(false); setBrought(0); pickPanels([]); select([]); }} brought={brought} />}
+        {tab === "props" && !measuring && !shaping && !selectedOnPage.size && <PagePanel printer={doc.printer} onPrinter={tellPrinter} onShape={() => setShaping(true)} page={page} engine={engine} prefs={prefs} onPrefs={changePrefs} guide={guide} onGuide={chooseGuide} onPage={change} onPaste={clipboard && paste} />}
+        {tab === "props" && !measuring && !shaping && selectedOnPage.size > 0 && <Properties engine={engine} page={page} sel={selectedOnPage} depth={inside.length} typing={typing} keepShape={keepShape} onKeepShape={setKeepShape} node={node} onNode={setNode} apply={apply} select={select}
           onReplaceImage={(x) => { replacing.current = x; pictures.current?.click(); }} onAddFont={() => fontFile.current?.click()} onProblem={setProblem}
           pin={pin} onPin={setPin} arrange={arrange} onArrange={setArrange} last={last} ink={(g) => canvas.current?.ink(g) ?? Promise.resolve([])} studio={studio!} onTrial={showTrial} onTool={setTool} onCopy={doCopy} onPaste={clipboard && paste} onNudge={() => { setTool("select"); setNudging(true); }} />}
         {tab === "objects" && <ObjectsPanel engine={engine} page={page} sel={selectedOnPage} inside={inside} onSelect={select} onChange={change} />}
         {tab === "checks" && <ChecksPanel result={result} page={page} food={doc.food ?? {}} onShow={(ids) => { setTool("select"); select(ids, []); }} onPage={change} onFood={tell} />}
       </section>
       <input ref={pictures} type="file" hidden data-testid="picture-file" accept="image/*,.svg,.pdf,.ai,application/pdf" onChange={(e) => { void addFiles(e.target.files?.[0]); e.target.value = ""; }} />
+      <input ref={dieFile} type="file" hidden data-testid="die-file" accept=".pdf,.svg,.ai,application/pdf,image/svg+xml" onChange={(e) => { void addDie(e.target.files?.[0]); e.target.value = ""; }} />
       <input ref={fontFile} type="file" hidden data-testid="font-file" accept=".ttf,.otf,font/ttf,font/otf" onChange={(e) => { void addFont(e.target.files?.[0]); e.target.value = ""; }} />
       {exporting && checks && (
-        <DrawExport drawing={live.current!.drawing} check={() => checkAll(engine, doc)} pages={doc.pages.length} make={() => engine.export(doc.pages.map((p) => p ?? undefined), title)} picture={(dpi, clear) => pagePicture(engine, doc.at, page, dpi, clear)} onClose={() => setExporting(false)}
+        <DrawExport drawing={live.current!.drawing} check={() => checkAll(engine, doc)} pages={doc.pages.length} make={() => engine.export(doc.pages.map((p) => p ?? undefined), title)} picture={(dpi, clear) => pagePicture(engine, doc.at, page, dpi, clear)} handoff={async (by, whole, pdf, name) => (await import("../export/makeHandoff")).makeHandoff({ engine, doc, title, by, whole, pdf, name })} onClose={() => setExporting(false)}
           onExported={(r) => { const l = live.current; if (l) { live.current = { ...l, drawing: { ...l.drawing, exports: [r, ...l.drawing.exports].slice(0, 50) } }; pending.current = true; void flush(); } }} />
       )}
     </div>

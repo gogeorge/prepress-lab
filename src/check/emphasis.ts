@@ -13,6 +13,24 @@ function usual(list: readonly Letter[], key: (l: Letter) => string): Letter | un
   for (const l of list) { const h = n.get(key(l)); if (h) h.n++; else n.set(key(l), { l, n: 1 }); }
   return [...n.values()].sort((a, b) => b.n - a.n)[0]?.l;
 }
+/**
+ * A variable font has one name for its light and its bold letters. They are
+ * told apart by the width of a letter both have. Two parts of the same cut
+ * have the same widths, and count as one.
+ */
+function cutsOf(list: Reading): (key: string, name: string) => number {
+  const widths = new Map<string, Map<string, number>>();
+  for (const l of new Set(list.at)) if (l) { let m = widths.get(l.r.font); if (!m) widths.set(l.r.font, (m = new Map())); for (const g of l.r.glyphs) if (/\p{L}/u.test(g.u)) m.set(g.u, g.w); }
+  const kinds = new Map<string, Array<Map<string, number>>>();
+  return (key, name) => {
+    const mine = widths.get(key) ?? new Map<string, number>();
+    const all = kinds.get(name) ?? [];
+    kinds.set(name, all);
+    let i = all.findIndex((k) => k === mine || [...mine].every(([u, w]) => !k.has(u) || Math.abs(k.get(u)! - w) < 2));
+    if (i < 0) i = all.push(mine) - 1;
+    return i;
+  };
+}
 /** A line under the word, or an area of colour behind just that word. */
 function marked(page: PageModel, engine: Engine, letters: readonly Letter[]): boolean {
   const lines = new Map<string, Letter[]>();
@@ -33,6 +51,18 @@ function marked(page: PageModel, engine: Engine, letters: readonly Letter[]): bo
   });
 }
 
+/** The ingredient a place in the list belongs to, with everything in its brackets. */
+function itemAt(text: string, i: number): [number, number] {
+  let depth = 0;
+  let from = 0;
+  for (let k = 0; k < text.length; k++) {
+    const c = text[k]!;
+    if ("([{".includes(c)) depth++; else if (")]}".includes(c)) depth = Math.max(0, depth - 1);
+    else if (depth === 0 && (c === ";" || (c === "," && !/\d/.test(text[k + 1] ?? "")) || (c === "." && /\s/.test(text[k + 1] ?? "")))) { if (k >= i) return [from, k]; from = k + 1; }
+  }
+  return [from, text.length];
+}
+
 export interface Emphasis {
   /** Look exactly like the words around them. */
   plain: Array<{ text: string; ids: string[] }>;
@@ -50,7 +80,8 @@ export function emphasisIn(page: PageModel, engine: Engine, list: Reading, local
   const inWord = new Uint8Array(list.text.length);
   for (const f of found) inWord.fill(1, f.start, f.end);
   const rest = list.at.map((l, i) => ({ l, i })).filter(({ l, i }) => l && !inWord[i] && /\p{L}/u.test(list.text[i]!));
-  const face = (l: Letter) => { const f = engine.font(l.r.font); return `${f.name.replace(/^[A-Z]{6}\+/, "")} ${f.weight} ${f.italic}`; };
+  const cuts = cutsOf(list);
+  const face = (l: Letter) => { const f = engine.font(l.r.font); return `${f.name.replace(/^[A-Z]{6}\+/, "")} ${f.weight} ${f.italic} ${cuts(l.r.font, f.name)}`; };
   const base = usual(rest.map((r) => r.l!), face);
   if (!base) return { ...out, unsure: true };
   const isUpper = (s: string) => /\p{Lu}/u.test(s) && !/\p{Ll}/u.test(s);
@@ -61,8 +92,13 @@ export function emphasisIn(page: PageModel, engine: Engine, list: Reading, local
     if (ls.every((l) => face(l) !== face(base)) || (!restUpper && isUpper(list.text.slice(from, to))) || marked(page, engine, ls)) return "yes";
     return ls.every((l) => !samePaint(l.r.fill, base.r.fill)) ? "colour" : "no";
   };
-  for (const f of found) {
-    const how = stands(f.start, f.end);
+  const seen = found.map((f) => ({ ...f, how: stands(f.start, f.end), item: itemAt(list.text, f.start) }));
+  for (const f of seen) {
+    let how = f.how;
+    // "whey powder (**milk**)" names the allergen and makes it stand out; the word before it does not have to as well.
+    if (how === "no" && seen.some((s) => s.allergen === f.allergen && s.how === "yes" && s.item[0] === f.item[0])) how = "yes";
+    // "Vanilla cream filling 13%: sugar, milk powder": the name of a part, whose own list follows.
+    if (how === "no" && /^[^,;([]*:/.test(list.text.slice(f.end, f.item[1])) && seen.some((s) => s.allergen === f.allergen && s.how === "yes" && s.start > f.end)) how = "yes";
     const word = { text: f.text, ids: [...new Set(list.at.slice(f.start, f.end).flatMap((l) => (l ? [l.o.id] : [])))] };
     if (how === "no") out.plain.push(word); else if (how === "colour") out.colour.push(word); else if (how === "unsure") out.unsure = true;
   }

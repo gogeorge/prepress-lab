@@ -207,7 +207,7 @@ input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; min-hei
 .sheet-body { padding: 18px 26px 28px; }
 .sheet-head { display: flex; justify-content: space-between; align-items: center; margin: 0 -8px 16px 0; }
 .sheet-head h2 { font-size: 1.6rem; font-weight: 400; letter-spacing: -0.02em; }
-@media (max-width: 600px) { .page-head > .row { flex: 1 0 auto; flex-wrap: nowrap; } .page-head > .row .btn { flex: 1 0 auto; padding-inline: 12px; } .sheet { margin: auto 0 0; border-radius: 32px 32px 0 0; } .sheet-body { padding-inline: 18px; padding-bottom: calc(24px + var(--bottom)); } }
+@media (max-width: 600px) { .page-head > .row { flex: 1 1 100%; flex-wrap: wrap; } .page-head > .row .btn { flex: 1 0 auto; padding-inline: 12px; } .sheet { margin: auto 0 0; border-radius: 32px 32px 0 0; } .sheet-body { padding-inline: 18px; padding-bottom: calc(24px + var(--bottom)); } }
 .choices { display: grid; gap: 8px; }
 .choice { display: flex; gap: 12px; padding: 14px 16px; border: 1px solid transparent; border-radius: 20px; background: var(--surface); }
 .choice:has(input:checked) { border-color: var(--text); background: var(--accent-soft); }
@@ -529,3 +529,49 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
   .editor > .bar > .btn { width: 84px; }
   .editor .tabs .step { width: 34px; }
 }
+
+/* The die line of a pack, while it is set up. */
+.draw-marks .die-line { stroke: #d6336c; stroke-width: 2; }
+.draw-marks .die-line.crease { stroke: #0072a8; stroke-dasharray: 7 4; }
+.draw-marks .die-line.perforation { stroke: #d9480f; stroke-dasharray: 2 3; }
+.draw-marks .die-line.glue { stroke: #9c36b5; }
+.draw-marks .die-line.dimension { stroke: #868e96; stroke-width: 1; }
+.draw-marks .die-panel { stroke: none; fill: rgb(0 145 213 / 0.07); }
+.draw-marks .die-panel.glue { fill: rgb(156 54 181 / 0.2); }
+.draw-marks .die-panel.flap { fill: rgb(217 72 15 / 0.14); }
+.draw-marks .die-panel.hidden { fill: rgb(73 80 87 / 0.3); }
+.draw-marks .die-panel.on { fill: rgb(230 245 61 / 0.55); stroke: #343a40; stroke-width: 2; }
+.draw-marks .die-up { stroke: #212529; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.draw-marks .die-name { fill: #212529; stroke: rgb(255 255 255 / 0.85); stroke-width: 3; paint-order: stroke; font-size: 13px; font-weight: 600; text-anchor: middle; }
+.shape .back { justify-self: start; margin: 0 0 -6px -8px; }
+.die-styles { display: grid; gap: 8px; }
+.die-styles li { display: grid; gap: 6px; padding: 4px 10px 10px; border: 1px solid var(--line); border-radius: 20px; background: var(--raised); }
+.die-styles .offer-what { padding-left: 4px; }
+.die-styles svg { vertical-align: 1px; }
+.panel-list .on { background: var(--accent-soft); }
+.panel-list .tick { min-width: 44px; min-height: 44px; display: grid; place-items: center; }
+
+/* A pack drawn from its sizes. */
+.structure-sizes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: start; }
+.flat { display: grid; gap: 10px; margin: 0; padding: 16px; border-radius: 24px; background: var(--raised); }
+.flat svg { width: 100%; max-height: 340px; }
+.flat figcaption { display: grid; gap: 4px; }
+.flat-panel { fill: #fff; }
+.flat-panel.glue { fill: rgb(156 54 181 / 0.2); }
+.flat-panel.flap { fill: rgb(217 72 15 / 0.12); }
+.flat-panel.hidden { fill: rgb(73 80 87 / 0.2); }
+.flat-line { fill: none; stroke: #d6336c; stroke-width: 1.4; }
+.flat-line.crease { stroke: #0072a8; stroke-dasharray: 5 3; }
+.flat text { fill: var(--text); font-weight: 600; }
+.offstage { position: fixed; left: -10000px; top: 0; pointer-events: none; }
+
+/* The pack folded up. */
+.folded-stage { position: relative; height: min(46dvh, 400px); border-radius: 28px; background: #8d8c86; color: #fff; }
+.folded-stage canvas { display: block; width: 100%; height: 100%; border-radius: inherit; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.folded-stage canvas:active { cursor: grabbing; }
+.folded-stage p { color: inherit; position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.folded-how input { --tone: var(--muted); min-height: var(--tap); }
+/* What a printer asks for, each with where it says so. */
+.asked { display: grid; gap: 6px; }
+.asked-from { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 10px; padding-left: 14px; border-left: 2px solid var(--line); }
+@media (max-width: 480px) { .asked-from { grid-template-columns: minmax(0, 1fr); } }

@@ -9,6 +9,9 @@ import {
 } from "./model";
 import { cells, guideAt, marginBox, seenBox, snapBox, zeroOf, type Targets } from "./layout";
 import { distance, gapsBetween, heading, mapRule, pointsOf, readAngle, readTape, arc, sweep, type Rule, type RulePart } from "./measure";
+import { DieMarks, type PackMarks } from "../pack/DieMarks";
+import { covers } from "../check/space";
+import { shapeOf } from "../pack/model";
 import { Shown, type View } from "./pdfjs";
 import type { Prefs } from "./prefs";
 import { RULER_PX, Rulers } from "./Rulers";
@@ -68,6 +71,9 @@ interface Props {
   onStep: (to: "past" | "future") => void;
   /** The corner of the rulers was tapped. */
   onCorner: () => void;
+  /** The die line while it is being set up. With panels in it, a tap chooses one of those. */
+  marks?: PackMarks | undefined;
+  onPanel?: (id: string | undefined) => void;
 }
 
 const MAX_ZOOM = 64;
@@ -477,7 +483,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
       pinched.current = false;
     }
     area.current!.setPointerCapture(e.pointerId);
-    if (e.button === 1 || tool === "hand" || space.current) { e.preventDefault(); return setDrag({ kind: "pan", from: viewRef.current, start: q }); }
+    if (e.button === 1 || tool === "hand" || space.current || (props.marks?.panels && tool === "select")) { e.preventDefault(); return setDrag({ kind: "pan", from: viewRef.current, start: q }); }
     if (e.button > 0) return;
     const v = toView(q);
     if (measuring) {
@@ -741,6 +747,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
   const tap = (q: Pt, touch: boolean, e: React.PointerEvent, d: Drag) => {
     if (d.kind === "zero") return props.onCorner();
     if (d.kind === "guide") return d.id ? props.onGuide(d.id) : undefined;
+    if (props.marks?.panels && tool === "select") { const c = toPage(q); return props.onPanel?.(props.marks.panels.find((p) => covers(shapeOf(p.outline), c, true))?.id); }
     if (measuring) { if (d.kind === "rule" && d.fresh) props.onRule(undefined); return; }
     const t = e.timeStamp;
     const twice = t - lastTap.current.t < 350 && dist(q, lastTap.current) < 24;
@@ -899,6 +906,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
           {ownGuides.map((g) => { if (drag.kind === "guide" && drag.id === g.id) return null; const c = at(V, g.at, g.at); return <line key={g.id} className={g.id === props.guide ? "mark-own on" : "mark-own"} data-guide={g.axis} {...(g.axis === "x" ? { x1: c.x, x2: c.x, y1: 0, y2: size.h } : { y1: c.y, y2: c.y, x1: 0, x2: size.w })} />; })}
           {drag.kind === "none" && hover.size > 0 && <g className="mark-hover" transform={css(SV)}>{page.objects.filter((o) => hover.has(o.id) && !sel.has(o.id)).slice(0, 80).map(outline)}</g>}
           {chosen.length > 0 && chosen.length <= 80 && !bending && <g className="mark-on" transform={css(mul(S, LV))}>{chosen.map(outline)}</g>}
+{props.marks && <DieMarks marks={props.marks} to={SV} />}
           {hs && <polygon className="mark-frame" points={hs.map((c) => `${c.x},${c.y}`).join(" ")} />}
           {hs && drag.kind === "none" && (() => { const t = lerp([0.5, 0]); return <><line className="mark-frame" x1={t.x} y1={t.y} x2={t.x} y2={t.y - ROTATE_PX} /><circle className="mark-handle" cx={t.x} cy={t.y - ROTATE_PX} r={R + 1} /></>; })()}
           {hs && drag.kind === "none" && HANDLES.filter((h) => !((tight[0] && h[0] === 0.5) || (tight[1] && h[1] === 0.5))).map((h) => { const c = lerp(h); return <rect key={h.join()} className="mark-handle" x={c.x - R} y={c.y - R} width={2 * R} height={2 * R} />; })}

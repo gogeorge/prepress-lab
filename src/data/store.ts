@@ -1,4 +1,5 @@
 import type { PageModel } from "../draw/model";
+import type { Printer } from "../model/printer";
 import type { FoodInfo, LabelDoc, ProductSnapshot } from "../model/types";
 
 /** Labels, products and settings kept on this device, in IndexedDB. */
@@ -76,7 +77,7 @@ export interface Drawing {
   exports: Array<{ at: string; by: string; file: string }>;
 }
 /** One entry per page of the file; null until it was opened. */
-export interface DrawingPages { pages: Array<PageModel | null>; at: number; food?: FoodInfo }
+export interface DrawingPages { pages: Array<PageModel | null>; at: number; food?: FoodInfo; /** Who prints it, with what they asked for at the time. */ printer?: Printer }
 
 export const listDrawings = async (): Promise<Drawing[]> =>
   (await run<Drawing[]>("drawings", "readonly", (s) => s.getAll())).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));

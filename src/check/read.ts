@@ -50,8 +50,10 @@ function blocks(list: Placed[], table: boolean): Placed[][] {
       const b = list[j]!;
       const s = Math.max(a.size, b.size);
       const dy = Math.abs(a.y - b.y);
+      // How far apart two lines are set goes by the lower one. A large heading does not reach down over everything under it.
+      const under = a.y > b.y ? a.size : b.size;
       const gap = Math.max(a.x, b.x) - Math.min(a.x + a.w, b.x + b.w);
-      if (dy < 0.35 * s ? gap < 1.5 * s : dy < 2.2 * s && gap < 0) home[root(i)] = root(j);
+      if (dy < 0.35 * s ? gap < 1.5 * s : dy < 2.2 * under && gap < 0) home[root(i)] = root(j);
     }
   });
   const by = new Map<number, Placed[]>();
