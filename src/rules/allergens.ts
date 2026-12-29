@@ -85,6 +85,9 @@ export interface AllergenMatch {
   text: string;
 }
 
+/** Greek capitals are printed without accents: "ΓΑΛΑ" is "γάλα". Only for words wholly in capitals. */
+const GREEK_CAPITALS = Object.fromEntries(ALLERGENS.map((a) => [a, new RegExp(`(?<!\\p{L})(?:${WORDS.el[a].join("|").normalize("NFD").replace(/\p{M}/gu, "").toUpperCase()})(?!\\p{L})`, "gu")])) as Record<Allergen, RegExp>;
+
 const cache = new Map<string, RegExp>();
 function pattern(locale: Locale, allergen: Allergen): RegExp {
   const key = `${locale}:${allergen}`;
@@ -100,7 +103,8 @@ export function findAllergens(text: string, locale: Locale): AllergenMatch[] {
   const t = text.normalize("NFC").length === text.length ? text.normalize("NFC") : text;
   const all: AllergenMatch[] = [];
   for (const allergen of ALLERGENS) {
-    for (const m of t.matchAll(pattern(locale, allergen))) all.push({ allergen, start: m.index, end: m.index + m[0].length, text: m[0] });
+    for (const re of locale === "el" ? [pattern(locale, allergen), GREEK_CAPITALS[allergen]] : [pattern(locale, allergen)])
+      for (const m of t.matchAll(re)) all.push({ allergen, start: m.index, end: m.index + m[0].length, text: m[0] });
   }
   all.sort((a, b) => a.start - b.start || b.end - a.end);
   const out: AllergenMatch[] = [];

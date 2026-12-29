@@ -51,8 +51,13 @@ export async function drag(page: Page, from: [number, number], to: [number, numb
 export async function exportPdf(page: Page) {
   await page.evaluate(CAPTURE);
   await page.getByRole("button", { name: "Export" }).click();
-  await page.getByLabel("Who checked this label?").fill("Test Person");
-  await page.getByRole("checkbox", { name: /I read the whole label/ }).check();
+  await page.getByRole("dialog").getByText("What was checked").waitFor();
+  // Artwork with errors is not made into a print file. A proof has the same contents.
+  if (await page.getByText("Fix the errors first").count()) await page.getByRole("radio", { name: /^Proof/ }).check();
+  else {
+    await page.getByLabel("Who checked this label?").fill("Test Person");
+    await page.getByRole("checkbox", { name: /I read the whole label/ }).check();
+  }
   await page.getByRole("button", { name: "Make PDF" }).click();
   await page.getByRole("button", { name: "Save PDF" }).click();
   const saved = (await (await page.waitForFunction("window.__saved")).jsonValue()) as { name: string; data: string };

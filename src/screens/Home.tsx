@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { addLabels, deleteDrawing, deleteLabel, getDrawing, getPreview, getSettings, listDrawings, listLabels, parseLabelFile, saveLabel, setSettings, type Drawing, type Settings } from "../data/store";
-import { configured, signedInAs, signOut } from "../data/fourcaster";
-import { backupFile, labelTitle, send } from "../export/exportLabel";
+import { addDrawings, addLabels, deleteDrawing, deleteLabel, getDrawing, getPreview, listDrawings, listLabels, parseFile, saveLabel, type Drawing } from "../data/store";
+import { labelTitle } from "../export/exportLabel";
 import { STRINGS } from "../model/strings";
 import type { LabelDoc } from "../model/types";
 import { normalise } from "../rules/content";
+import { count } from "../ui/count";
 import { formatDay, formatTime } from "../ui/dates";
 import { Sheet } from "../ui/Sheet";
-import { InstallGuide, useInstall, useInstallGuide } from "./InstallGuide";
+import type { Place } from "../ui/Shell";
 
 function status(d: LabelDoc): { text: string; tone: string } {
   const last = d.exports.find((e) => e.kind !== "proof");
@@ -28,7 +28,8 @@ function Thumb({ id, size: [w, h] }: { id: string; size: readonly [number, numbe
   );
 }
 
-export function Home({ onOpen, onNew, onDraw }: { onOpen: (id: string) => void; onNew: () => void; onDraw: (id: string) => void }) {
+/** `at`: labels, drawings, or both. */
+export function Home({ at, onOpen, onNew, onDraw }: { at: Place; onOpen: (id: string) => void; onNew: () => void; onDraw: (id: string) => void }) {
   const [labels, setLabels] = useState<LabelDoc[]>();
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [blank, setBlank] = useState(false);
@@ -37,9 +38,7 @@ export function Home({ onOpen, onNew, onDraw }: { onOpen: (id: string) => void; 
   const [problem, setProblem] = useState<string>();
   const [done, setDone] = useState<string>();
   const [query, setQuery] = useState("");
-  const [settings, setSettingsOpen] = useState(false);
   const file = useRef<HTMLInputElement>(null);
-  const guide = useInstallGuide();
 
   const load = useCallback(() => Promise.all([listLabels(), listDrawings()]).then(([l, d]) => { setLabels(l); setDrawings(d); }, () => { setLabels([]); setProblem("This browser is not letting the studio save on this device. Private browsing does that."); }), []);
   useEffect(() => { void load(); }, [load]);
@@ -67,11 +66,13 @@ export function Home({ onOpen, onNew, onDraw }: { onOpen: (id: string) => void; 
     setDone(undefined);
     if (/\.(pdf|ai)$/i.test(f.name) || f.type === "application/pdf") return openPdf(f);
     try {
-      const docs = parseLabelFile(await f.text());
+      const { labels: docs, drawings: drawn } = parseFile(await f.text());
       const { added, skipped } = await addLabels(docs);
-      if (docs.length === 1 && added[0]) return onOpen(added[0].id);
+      if (docs.length === 1 && !drawn.length && added[0]) return onOpen(added[0].id);
+      const more = await addDrawings(drawn);
       await load();
-      setDone(`${added.length} ${added.length === 1 ? "label" : "labels"} added${skipped ? `, ${skipped} already here` : ""}.`);
+      const here = skipped + more.skipped;
+      setDone(`${[docs.length || !drawn.length ? count(added.length, "label") : "", drawn.length ? count(more.added, "drawing") : ""].filter(Boolean).join(" and ")} added${here ? `, ${here} already here` : ""}.`);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
     }
@@ -88,59 +89,67 @@ export function Home({ onOpen, onNew, onDraw }: { onOpen: (id: string) => void; 
     onOpen(c.id);
   };
 
+  const found = labels?.filter((d) => normalise(`${labelTitle(d)} ${d.product.sku ?? ""} ${d.product.ean ?? ""} ${STRINGS[d.locale].language}`).includes(normalise(query.trim())));
+  const toFix = labels?.filter((d) => d.checked?.errors).length ?? 0;
   return (
-    <div className="page">
-      <header className="page-head">
-        <h1>Labels</h1>
-        <div className="row">
-          <button type="button" className="btn quiet" onClick={() => setSettingsOpen(true)}>Settings</button>
-          <button type="button" className="btn" onClick={() => file.current?.click()}>Add file</button>
-          <button type="button" className="btn primary" onClick={onNew}>New label</button>
-        </div>
-        <input ref={file} type="file" hidden data-testid="label-file" onChange={(e) => { void add(e.target.files?.[0]); e.target.value = ""; }} />
-      </header>
+    <>
       {problem && <p className="banner bad" role="alert">{problem}</p>}
       {done && <p className="banner" role="status">{done}</p>}
-      {guide.show && <InstallGuide onDone={guide.dismiss} />}
-      {labels && !labels.length && (
-        <div className="empty">
-          <h2>No labels on this device yet</h2>
-          <p>Start from a product. The studio lays out a first label, and marks what is missing or too small as you go.</p>
-          <button type="button" className="btn primary" onClick={onNew}>New label</button>
-        </div>
-      )}
-      {labels && labels.length > 7 && <input className="search" type="search" aria-label="Find a label" placeholder="Find a label" value={query} onChange={(e) => setQuery(e.target.value)} />}
-      <ul className="labels">
-        {labels?.filter((d) => normalise(`${labelTitle(d)} ${d.product.sku ?? ""} ${d.product.ean ?? ""} ${STRINGS[d.locale].language}`).includes(normalise(query.trim()))).map((d) => {
-          const s = status(d);
-          return (
-            <li key={d.id} className="label-row">
-              <button type="button" className="label-open" onClick={() => onOpen(d.id)}>
-                <Thumb id={d.id} size={d.size.trim} />
-                <span className="label-what">
-                  <strong>{labelTitle(d)}</strong>
-                  <span className="muted">{d.size.trim[0]} × {d.size.trim[1]} mm, {STRINGS[d.locale].language}, changed {formatTime(d.updatedAt)}</span>
-                </span>
-                <span className={`status ${s.tone}`}>{s.text}</span>
-              </button>
-              <span className="label-more">
-                <button type="button" className="link" onClick={() => void copy(d)}>Copy</button>
-                <button type="button" className="link" onClick={() => void remove(d)}>Delete</button>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      <section className="drawings">
+      <input ref={file} type="file" hidden data-testid="label-file" onChange={(e) => { void add(e.target.files?.[0]); e.target.value = ""; }} />
+      <input ref={pdf} type="file" hidden data-testid="pdf-file" accept=".pdf,.ai,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void openPdf(f); }} />
+      {at !== "drawings" && <section className="panel">
         <header className="page-head">
-          <h2>Drawings</h2>
+          <div>
+            <h1>Labels</h1>
+            {!!labels?.length && <p className="muted">{count(labels.length, "label")}{toFix ? `, ${toFix} with something to fix` : ""}</p>}
+          </div>
+          <div className="row">
+            <button type="button" className="btn" onClick={() => file.current?.click()}>Add file</button>
+            <button type="button" className="btn primary" onClick={onNew}>New label</button>
+          </div>
+        </header>
+        {labels && !labels.length && (
+          <div className="card empty">
+            <h2>No labels on this device yet</h2>
+            <p className="muted">Start from a product. The studio lays out a first label, and marks what is missing or too small as you go.</p>
+          </div>
+        )}
+        {labels && labels.length > 7 && <input className="search" type="search" aria-label="Find a label" placeholder="Find a label" value={query} onChange={(e) => setQuery(e.target.value)} />}
+        <ul className="labels">
+          {found?.map((d) => {
+            const s = status(d);
+            return (
+              <li key={d.id} className="label-row">
+                <button type="button" className="label-open" onClick={() => onOpen(d.id)}>
+                  <Thumb id={d.id} size={d.size.trim} />
+                  <span className="label-what">
+                    <strong>{labelTitle(d)}</strong>
+                    <span className="muted">{d.size.trim[0]} × {d.size.trim[1]} mm, {STRINGS[d.locale].language}, changed {formatTime(d.updatedAt)}</span>
+                    <span className={`status ${s.tone}`}>{s.text}</span>
+                  </span>
+                </button>
+                <span className="label-more">
+                  <button type="button" className="link" onClick={() => void copy(d)}>Copy</button>
+                  <button type="button" className="link" onClick={() => void remove(d)}>Delete</button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+        {!!labels?.length && !found?.length && <p className="muted">No label matches “{query}”.</p>}
+      </section>}
+      {at !== "labels" && <section className="panel drawings">
+        <header className="page-head">
+          <div>
+            <h2 className="title">Drawings</h2>
+            {drawings.length > 0 && <p className="muted">{count(drawings.length, "drawing")}</p>}
+          </div>
           <div className="row">
             <button type="button" className="btn" onClick={() => setBlank(true)}>Blank drawing</button>
-            <button type="button" className="btn" disabled={busy} onClick={() => pdf.current?.click()}>{busy ? "Opening…" : "Open a PDF"}</button>
+            <button type="button" className={at ? "btn primary" : "btn"} disabled={busy} onClick={() => pdf.current?.click()}>{busy ? "Opening…" : "Open a PDF"}</button>
           </div>
-          <input ref={pdf} type="file" hidden data-testid="pdf-file" accept=".pdf,.ai,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void openPdf(f); }} />
         </header>
-        {!drawings.length && <p className="hint">Open a PDF or Illustrator file to move, recolour and rewrite what is in it, or draw from scratch.</p>}
+        {!drawings.length && <p className="card muted">Open a PDF or Illustrator file to move, recolour and rewrite what is in it, or draw from scratch.</p>}
         <ul className="labels">
           {drawings.map((d) => (
             <li key={d.id} className="label-row">
@@ -149,8 +158,8 @@ export function Home({ onOpen, onNew, onDraw }: { onOpen: (id: string) => void; 
                 <span className="label-what">
                   <strong>{d.title}</strong>
                   <span className="muted">{d.sizeMm[0]} × {d.sizeMm[1]} mm, changed {formatTime(d.updatedAt)}</span>
+                  {d.exports[0] && d.exports[0].at >= d.updatedAt && <span className="status ok">Exported {formatDay(d.exports[0].at)}, checked by {d.exports[0].by}</span>}
                 </span>
-                {d.exports[0] && d.exports[0].at >= d.updatedAt && <span className="status ok">Exported {formatDay(d.exports[0].at)}, checked by {d.exports[0].by}</span>}
               </button>
               <span className="label-more">
                 <button type="button" className="link" onClick={() => void copyDrawing(d)}>Copy</button>
@@ -159,10 +168,9 @@ export function Home({ onOpen, onNew, onDraw }: { onOpen: (id: string) => void; 
             </li>
           ))}
         </ul>
-      </section>
+      </section>}
       {blank && <BlankSheet onClose={() => setBlank(false)} onMade={onDraw} />}
-      {settings && <SettingsSheet labels={labels ?? []} onClose={() => setSettingsOpen(false)} onGuide={() => { setSettingsOpen(false); guide.open(); }} />}
-    </div>
+    </>
   );
 }
 
@@ -179,40 +187,6 @@ function BlankSheet({ onClose, onMade }: { onClose: () => void; onMade: (id: str
         <div className="grid three">{field("w", "Width, mm")}{field("h", "Height, mm")}{field("bleed", "Bleed, mm")}</div>
         <button type="submit" className="btn primary" disabled={!ok}>Start drawing</button>
       </form>
-    </Sheet>
-  );
-}
-
-function SettingsSheet({ labels, onClose, onGuide }: { labels: LabelDoc[]; onClose: () => void; onGuide: () => void }) {
-  const install = useInstall();
-  const [s, setS] = useState<Settings>();
-  const [who, setWho] = useState<string>();
-  useEffect(() => { void getSettings().then(setS); void signedInAs().then(setWho, () => setWho("")); }, []);
-  const set = (next: Settings) => { setS(next); void setSettings(next); };
-  return (
-    <Sheet title="Settings" onClose={onClose}>
-      {s && (
-        <div className="stack">
-          <label className="field-tag"><span className="field-name">Food business name and address</span>
-            <textarea rows={3} value={s.company ?? ""} onChange={(e) => set({ ...s, company: e.target.value })} />
-          </label>
-          <p className="hint">Printed on every new label. Labels you already made keep the address they have.</p>
-          <label className="field-tag"><span className="field-name">Your name</span>
-            <input value={s.reviewer ?? ""} autoComplete="name" onChange={(e) => set({ ...s, reviewer: e.target.value })} />
-          </label>
-          <div>
-            <span className="field-name">4caster</span>
-            <p className="hint">{!configured ? "This copy of the studio is not connected to 4caster." : who === "" ? "4caster cannot be reached right now." : who ? <>Signed in as {who}. <button type="button" className="link" onClick={() => void signOut().then(() => setWho(undefined))}>Sign out</button></> : "Not signed in. You are asked when you pick a product."}</p>
-          </div>
-          <div>
-            <span className="field-name">Backup</span>
-            <p className="hint">Labels are only on this device. Clearing the browser’s data, or removing the app, deletes them. The backup holds labels, not drawings: export those as PDF.</p>
-            <button type="button" className="btn" disabled={!labels.length} onClick={() => void send(backupFile(labels)).catch(() => undefined)}>Save all {labels.length || ""} labels to a file</button>
-          </div>
-          {install ? <button type="button" className="btn" onClick={install}>Install the studio on this device</button>
-            : <button type="button" className="btn" onClick={onGuide}>How to add the studio to your Home Screen</button>}
-        </div>
-      )}
     </Sheet>
   );
 }

@@ -41,7 +41,7 @@ const MAKE = (json: string) => `
   (await wait(() => button("Make PDF"))).click();
   (await wait(() => button("Save PDF"))).click();
   const saved = await wait(() => window.__saved);
-  document.querySelector("dialog .btn.quiet").click();
+  document.querySelector("dialog .round").click();
   return { errors, data: saved.data };
 `;
 type Result = { errors: string[]; data: string };
@@ -136,8 +136,8 @@ describe.skipIf(!existsSync(DRIVER))("Safari's engine", () => {
       (await wait(() => button("Properties"))).click();
       type(await wait(() => document.querySelector(".text-fields textarea")), "Hello from WebKit");
       (await wait(() => button("Export"))).click();
-      type(await wait(() => document.querySelector("dialog input:not([type=checkbox]):not([type=radio])")), "Test Person");
-      document.querySelector("dialog input[type=checkbox]").click();
+      // One of its fonts is not in the file, so it is only good for a proof.
+      document.querySelectorAll("dialog input[type=radio]")[1].click();
       (await wait(() => button("Make PDF"))).click();
       (await wait(() => button("Save PDF"))).click();
       return { dot, data: (await wait(() => window.__saved)).data };

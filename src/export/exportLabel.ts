@@ -1,6 +1,6 @@
 import { exportPDF, type ArtboardHandle, type ExportPDFOptions, type Issue } from "@crasi/prepress";
 import { formatNet, resolve } from "../model/fields";
-import type { Backup } from "../data/store";
+import { toBase64, type StoredDrawing } from "../data/store";
 import type { ExportRecord, LabelDoc } from "../model/types";
 
 export type ExportKind = ExportRecord["kind"];
@@ -72,9 +72,15 @@ export async function send(file: File): Promise<void> {
   else download(file);
 }
 
-/** Every label in one file. "Add file" reads it back. */
-export const backupFile = (labels: LabelDoc[], now = new Date()) =>
-  new File([JSON.stringify({ backup: 1, at: now.toISOString(), labels } satisfies Backup)], `Studio labels ${now.toISOString().slice(0, 10)}.json`, { type: "application/json" });
+/**
+ * Every label and drawing in one file: a `Backup`. "Add file" reads it back.
+ * Written in pieces, because drawings can be too large for one text.
+ */
+export function backupFile(labels: LabelDoc[], drawings: StoredDrawing[], now = new Date()): File {
+  const parts = [`{"backup":1,"at":${JSON.stringify(now.toISOString())},"labels":${JSON.stringify(labels)},"drawings":[`];
+  drawings.forEach((d, i) => parts.push(`${i ? "," : ""}{"drawing":${JSON.stringify(d.drawing)},"pages":${JSON.stringify(d.pages)},"file":"`, toBase64(d.file), `"}`));
+  return new File([...parts, "]}"], `Studio backup ${now.toISOString().slice(0, 10)}.json`, { type: "application/json" });
+}
 
 /** The label itself, to move it to another device or keep a copy. */
 export const labelFile = (doc: LabelDoc) => new File([JSON.stringify(doc, null, 1)], fileName(doc, "print").replace(/\.pdf$/, ".label.json"), { type: "application/json" });

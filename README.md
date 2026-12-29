@@ -5,9 +5,9 @@ Make a print-ready food label from a product: pick it, choose a size, edit the t
 There are two ways to work:
 
 - **Labels**: one fixed template filled from product data, with food checks. Approval and shared labels come later.
-- **Drawings**: a vector editor for any PDF, in the manner of Adobe Illustrator. Open a PDF or start blank, or turn a label into a drawing from Export.
+- **Drawings**: a vector editor for any PDF, in the manner of Adobe Illustrator. Open a PDF or start blank, or turn a label into a drawing from Export. A drawing can be checked like a label once you have said which text is what.
 
-> The checks catch common mistakes. They do not make a label legal: a qualified person must read every label before it is printed or sold. The export asks for that person's name.
+> The checks catch common mistakes. They do not make a label or a pack legal: a qualified person must read every one before it is printed or sold. The export asks for that person's name.
 
 ## Run it
 
@@ -19,11 +19,11 @@ npm run dev
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Unit tests: fields, food checks, wording, template, PDF editing |
+| `npm test` | Unit tests: fields, food checks, wording, template, PDF editing, packs |
 | `npm run test:e2e` | Labels and drawings in Chromium against a mock 4caster, and again in Safari's engine |
 | `npm run build` | Type check and static build in `dist/` |
 
-The Safari part needs `apt install webkit2gtk-driver xvfb poppler-utils` and is skipped without the driver. All browser tests need `pdftotext` (poppler-utils), and one needs `qpdf`.
+The Safari part needs `apt install webkit2gtk-driver xvfb poppler-utils` and is skipped without the driver. All browser tests need `pdftotext` (poppler-utils), and one needs `qpdf`. Set `CHROMIUM_PATH` to use a browser that is already installed; otherwise run `npx playwright install chromium` once.
 
 ## Put it online
 
@@ -56,7 +56,8 @@ If step 4 or 5 fails, exports have to move to a server. The app already allows t
 - **Fixed wording** (`src/model/strings.ts`) for nutrition rows, dates, additive categories, sweeteners, aspartame and polyols is quoted from Regulation (EU) No 1169/2011 in English, Romanian, Bulgarian and Greek. Tests pin it. The 2011 text was used, so check later corrections. Storage, lot, origin and "may contain" have no prescribed wording; have a native speaker read them.
 - **The date** can include the day, only the month or year ("best before end"), or be "use by". Each uses the regulation's own phrase.
 - **Text is laid out 16 times larger** and scaled down (`src/label/LabelCanvas.tsx`), because some browsers round letter widths at label sizes and the PDF would show uneven spaces.
-- **Labels stay on the device**, in IndexedDB. Settings has "Save all labels to a file"; "Save a copy of the label" in Export does one. "Add file" reads both, skips labels that are already there and never replaces one. A Home Screen app does not share labels with Safari.
+- **Labels stay on the device**, in IndexedDB. Settings has "Save all labels and drawings to a file"; "Save a copy of the label" in Export does one label. "Add file" reads both, also files from before drawings were included, skips what is already there and never replaces anything. A Home Screen app does not share labels with Safari.
+- **The look** is Backstage's: its colours are at the top of `src/styles.css`, the sidebar and the folder-tab frame in `src/ui/Shell.tsx`. The bright yellow is only ever a background, never text. The table under the artwork stays a neutral grey, so it does not change how colours look. There is one light look and no dark one.
 - **Offline** is handled by `src/sw.js`. A new version is offered on the Labels screen and never loads by itself.
 
 ## Drawings
@@ -75,6 +76,39 @@ The editor (`src/draw/`) takes a PDF apart into objects and writes them back, so
 | `units.ts`, `measure.ts`, `layout.ts` | Units and sums in fields; tape and protractor; margins, guides, snapping, lining up |
 | `TouchBar.tsx`, `src/ui/useSheet.ts` | What stands in for a keyboard on a phone, and the panel that is dragged |
 | `DrawCanvas.tsx`, `src/screens/Draw.tsx` | Tools, touch, snapping, history, saving |
+
+### Food checks on a drawing
+
+A PDF does not say what its words mean. **Checks → Set up food checks** suggests what each text is, from its heading or pattern; nothing counts until someone says yes. Anything can also be marked by hand, under Properties, "On the pack". A label that is turned into a drawing brings its marks, product, company and kind of date with it. Marks stay with a text when it is moved, edited or broken into other lines, and are only kept in the app, not in the exported PDF.
+
+The rules are the ones labels use, run once for each language on the pack. On top of them:
+
+| Check | Level |
+| --- | --- |
+| Languages disagree on percentages, E-numbers, allergens, net quantity or nutrition | Error |
+| The artwork says something else than the product in 4caster | Warning |
+| An allergen looks like the words around it. Weight, font, capitals, an underline or a colour behind it count; another text colour alone is a warning | Error |
+| Something the packing line adds has no empty space, or there is print in it | Error |
+| Registration colour inside the cut | Error |
+| One ink under several names; more inks than the printer allows | Warning |
+| The barcode does not scan, or differs from its digits or the product | Error |
+
+- **What could not be checked is listed too**, under "Not checked", and again in Export with what was: pictures, letters turned into shapes, texts nobody marked, fonts without a letter to measure. For shapes and pictures, type what they say.
+- **Each number says where it comes from**: the regulation, a standard, the printer or our default.
+- **A drawing with errors cannot be exported for the printer.** A proof or a picture still can.
+- **Several pages** are taken as sides of one pack: what is not on this page may be on another, and the checks say so.
+
+| Part (`src/check/`) | What is in it |
+| --- | --- |
+| `fromDrawing.ts` | Turns a page into a prepress document and one label for each language, runs the rules and words the results |
+| `run.ts` | Runs all checks, with the parts that need a browser: measuring letters and scanning the barcode |
+| `read.ts`, `words.ts`, `parse.ts` | Reading order; headings and nutrients in four languages; amounts, percentages and tables |
+| `suggest.ts`, `fromLabel.ts`, `TagFields.tsx`, `FoodPanel.tsx` | The three ways to mark a text: suggestions, from a label, by hand |
+| `emphasis.ts`, `compare.ts`, `inks.ts`, `space.ts`, `barcode.ts` | The checks in the table above |
+| `measure.ts`, `decode.ts` | Heights of letters from their outlines; reading a barcode with ZXing, loaded only when there is one |
+| `place.ts` | The one place where points from the bottom left become millimetres from the top left |
+
+### Everything else
 
 What it does: select, move, scale, turn and mirror; edit points; pen, shapes, lines and text; fills, strokes, opacity, blending and overprint; CMYK and spot colours; unite, subtract, intersect and exclude; masks, groups, order, lock and hide; align, distribute and snap; place JPEG, PNG, SVG and PDF; add fonts; pages and page size; print checks.
 
@@ -108,7 +142,6 @@ On a phone or tablet:
 
 Worth knowing:
 
-- **Food checks do not run on drawings.** Export says so and asks for the name of the person who read the label.
 - **Fonts in a PDF often hold only the letters that were used.** Others are set in Manrope and marked. Add the font file to match.
 - **A paragraph that grows does not push what is below it.**
 - **Guides, margins, the grid and the zero point stay in the app.** They are not in the exported PDF. Measurements drawn into the artwork are, until they are hidden.
@@ -118,16 +151,19 @@ Worth knowing:
 - **Text on a path comes back as single letters** when an exported PDF is opened again. The drawing in the app keeps it as text.
 - Gradients are CMYK only: a spot colour in one becomes its CMYK values.
 - Not there: mesh and freeform gradients, making patterns, symbols, perspective, strokes inside or outside the outline, converting RGB pictures.
-- Drawings are not part of "Save all labels to a file". Export the PDF to keep a copy.
 - Words in Chinese, Japanese or Korean fonts that use a named character map cannot be edited.
 
 ### `@crasi/prepress`
 
-`vendor/` holds a build of the library's `claude/prepress-studio-app-0r3stk` branch, because 0.3.0 is not on npm yet. After it is published, run `npm install @crasi/prepress@0.3.0` and delete `vendor/`.
+Comes from npm, at exactly `0.3.0-next.1`: it is a preview, and the next one may differ. After 0.3.0 is published, run `npm install --save-exact @crasi/prepress@0.3.0` and all the tests.
 
 ## Known limits
 
 - Printed nutrition values have one decimal, and salt under 1 g has two, as on choco-lab's labels. The Commission's rounding guidance drops decimals from 10 g, so type whole numbers where you want to follow it.
 - Percentages of ingredients named in the product name are checked by comparing words, so it can miss some and ask for others.
-- One label carries one language.
+- One label carries one language. A drawing can carry all four.
+- In a drawing, one line of text can only be one thing. If the ingredients and the storage text share a line, split them first.
+- A drawing does not know where a pack folds. Unless each page is one side, look yourself whether the name and the net quantity are seen together.
+- Whether a space for the packing line is large enough is not checked, only that it is empty and, for a net quantity from the product, high enough for its figures.
+- Barcode contrast is estimated, and scanning one on screen is not the same as scanning the printed pack.
 - No PDF/X-4 yet: it needs the printer's ICC profile.

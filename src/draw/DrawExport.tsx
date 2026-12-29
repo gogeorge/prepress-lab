@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { getSettings, setSettings, type Drawing } from "../data/store";
 import { canShare, download, share } from "../export/exportLabel";
 import { Sheet } from "../ui/Sheet";
-import type { Check } from "./edits";
+import type { Whole } from "../check/run";
+import { Coverage } from "./ChecksPanel";
 
-export function DrawExport({ drawing, checks, pages, make, picture, onClose, onExported }: {
-  drawing: Drawing; checks: Check[]; pages: number; make: () => Promise<Uint8Array>; picture: (dpi: number, clear: boolean) => Promise<Blob>; onClose: () => void; onExported: (r: Drawing["exports"][number]) => void;
+export function DrawExport({ drawing, check, pages, make, picture, onClose, onExported }: {
+  drawing: Drawing; check: () => Promise<Whole>; pages: number; make: () => Promise<Uint8Array>; picture: (dpi: number, clear: boolean) => Promise<Blob>; onClose: () => void; onExported: (r: Drawing["exports"][number]) => void;
 }) {
-  const errors = checks.filter((c) => c.level === "error").length;
-  const warnings = checks.filter((c) => c.level === "warn").length;
+  const [whole, setWhole] = useState<Whole>();
+  const errors = whole?.checks.filter((c) => c.level === "error").length ?? 0;
+  const warnings = whole?.checks.filter((c) => c.level === "warn").length ?? 0;
   const [kind, setKind] = useState<"print" | "proof" | "png">("print");
   const proof = kind !== "print";
   const [dpi, setDpi] = useState(300);
@@ -21,6 +23,8 @@ export function DrawExport({ drawing, checks, pages, make, picture, onClose, onE
   const result = useRef<HTMLDivElement>(null);
   useEffect(() => { void getSettings().then((s) => setReviewer((r) => r || (s.reviewer ?? ""))); }, []);
   useEffect(() => { if (made) result.current?.focus(); }, [made]);
+  // The drawing cannot change while this is open, so once is enough.
+  useEffect(() => { let on = true; check().then((w) => { if (on) setWhole(w); }, (e: unknown) => { console.error(e); if (on) setProblem("The checks could not run, so only a proof or a picture can be made."); }); return () => { on = false; }; }, []);
   const run = async () => {
     setBusy(true);
     setProblem(undefined);
@@ -40,7 +44,9 @@ export function DrawExport({ drawing, checks, pages, make, picture, onClose, onE
       setBusy(false);
     }
   };
-  const legal = <p className="notice">The studio’s food checks do not run on a drawing: it checks no allergens, nutrition or text sizes. A qualified person must read the label before it is printed or sold.</p>;
+  const legal = <p className="notice">Passing the checks does not make a pack legal. A qualified person must read it before it is printed or sold.</p>;
+  const coverage = whole && <Coverage ran={whole.ran} unread={whole.unread} />;
+  const blocked = !proof && (!whole || errors > 0);
   if (made)
     return (
       <Sheet title="Your file is ready" onClose={onClose}>
@@ -52,6 +58,7 @@ export function DrawExport({ drawing, checks, pages, make, picture, onClose, onE
             <button type="button" className={canShare(made) ? "btn" : "btn primary"} onClick={() => download(made)}>{made.type === "image/png" ? "Save picture" : "Save PDF"}</button>
           </div>
           {problem && <p className="bad" role="alert">{problem}</p>}
+          {coverage}
           {legal}
         </div>
       </Sheet>
@@ -64,19 +71,21 @@ export function DrawExport({ drawing, checks, pages, make, picture, onClose, onE
           <label className="choice"><input type="radio" name="kind" checked={kind === "proof"} onChange={() => setKind("proof")} /><span><strong>Proof</strong><span className="muted">The same file, marked as a proof in its name. No sign-off needed.</span></span></label>
           <label className="choice"><input type="radio" name="kind" checked={kind === "png"} onChange={() => setKind("png")} /><span><strong>Picture (PNG)</strong><span className="muted">{pages > 1 ? "This page" : "The page"} as cut, for a website or a message. No sign-off needed.</span></span></label>
         </div>
-        {(errors > 0 || warnings > 0) && <p className={errors ? "bad" : "muted"}>{errors > 0 && `${errors} to fix`}{errors > 0 && warnings > 0 && ", "}{warnings > 0 && `${warnings} to look at`} under Checks on this page.</p>}
+        {!whole && !problem && <p className="muted" role="status">Checking {pages > 1 ? "every page" : "the page"}…</p>}
+        {(errors > 0 || warnings > 0) && <p className={errors ? "bad" : "muted"}>{errors > 0 && `${errors} to fix`}{errors > 0 && warnings > 0 && ", "}{warnings > 0 && `${warnings} to look at`} under Checks{pages > 1 && whole!.errorsOn.length > 0 && `, errors on page ${whole!.errorsOn.join(", ")}`}.{errors > 0 && !proof && " Fix the errors first, or export a proof."}</p>}
         {kind === "png" && <div className="grid">
           <label><span className="cell-name">Dots per inch</span><select value={dpi} onChange={(e) => setDpi(Number(e.target.value))}>{[72, 150, 300, 600].map((d) => <option key={d} value={d}>{d}</option>)}</select></label>
           <label className="check over"><input type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)} /><span>Without a white background</span></label>
         </div>}
-        {!proof && <>
+        {!proof && !blocked && <>
           <label className="field-tag"><span className="field-name">Who checked this label?</span>
             <input value={reviewer} autoComplete="name" onChange={(e) => setReviewer(e.target.value)} placeholder="Full name" />
           </label>
-          <label className="check"><input type="checkbox" checked={read} onChange={(e) => setRead(e.target.checked)} /><span>I read the whole label. I know that the studio did not check it against food rules.</span></label>
+          <label className="check"><input type="checkbox" checked={read} onChange={(e) => setRead(e.target.checked)} /><span>I read the whole label{warnings ? ` and its ${warnings === 1 ? "warning" : `${warnings} warnings`}` : ""}{whole?.unread.length ? ", and what was not checked" : ""}. I know the checks here do not make it legal.</span></label>
         </>}
         {problem && <p className="bad" role="alert">{problem}</p>}
-        <button type="button" className="btn primary" disabled={busy || (!proof && !(reviewer.trim().length > 1 && read))} onClick={() => void run()}>{kind === "png" ? (busy ? "Making the picture…" : "Make picture") : busy ? "Making the PDF…" : "Make PDF"}</button>
+        <button type="button" className="btn primary" disabled={busy || blocked || (!proof && !(reviewer.trim().length > 1 && read))} onClick={() => void run()}>{kind === "png" ? (busy ? "Making the picture…" : "Make picture") : busy ? "Making the PDF…" : "Make PDF"}</button>
+        {coverage}
         {proof && legal}
       </div>
     </Sheet>

@@ -33,7 +33,8 @@ export function isOn(o: Obj, p: Pt, reach: number): boolean {
   if (!isIdentity(o.m)) { const d = o.m[0] * o.m[3] - o.m[1] * o.m[2]; if (Math.abs(d) < 1e-9) { c.restore(); return false; } }
   const q = isIdentity(o.m) ? p : (() => { const m = o.m; const d = m[0] * m[3] - m[1] * m[2]; const [x, y] = [p.x - m[4], p.y - m[5]]; return { x: (m[3] * x - m[2] * y) / d, y: (m[0] * y - m[1] * x) / d }; })();
   const shape = path2d(o.segs);
-  let on = !!o.fill && c.isPointInPath(shape, q.x, q.y, o.fill === "eo" ? "evenodd" : "nonzero");
+  // A space for the packing line has no colour, but is meant as an area.
+  let on = (!!o.fill || !!o.tag?.coded) && c.isPointInPath(shape, q.x, q.y, o.fill === "eo" ? "evenodd" : "nonzero");
   if (!on) { c.lineWidth = Math.max(o.stroke ? o.look.w : 0, reach * 2); on = c.isPointInStroke(shape, q.x, q.y); }
   c.restore();
   return on;

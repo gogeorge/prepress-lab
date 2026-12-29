@@ -2,6 +2,7 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { CAPTURE, launch, LOGIN, serve, start4caster } from "./servers";
 import { readPdf } from "./pdf";
+import { pack } from "../pack";
 
 let env: Awaited<ReturnType<typeof start4caster>>;
 let app: Awaited<ReturnType<typeof serve>>;
@@ -80,7 +81,7 @@ it("goes from a 4caster product to a print file with no issues", async () => {
     expect(decodeURIComponent(r.url)).not.toMatch(/price|cost|margin|select=\*/i);
   }
   await page.getByRole("button", { name: "Close" }).click();
-  await page.getByRole("button", { name: "‹ Labels" }).click();
+  await page.getByRole("button", { name: "All labels" }).click();
   expect(await page.locator(".status").innerText()).toContain("checked by Test Person");
 });
 
@@ -179,11 +180,11 @@ it("moves a label to another device as a file, without replacing one that is the
   await page.getByRole("button", { name: "Save a copy of the label" }).click();
   const saved = (await (await page.waitForFunction("window.__saved")).jsonValue()) as { name: string; data: string };
   await page.getByRole("button", { name: "Close" }).click();
-  await page.getByRole("button", { name: "‹ Labels" }).click();
+  await page.getByRole("button", { name: "All labels" }).click();
   const file = (data: string) => ({ name: saved.name, mimeType: "application/json", buffer: Buffer.from(data, "base64") });
   await page.getByTestId("label-file").setInputFiles(file(saved.data));
   await checked(page);
-  await page.getByRole("button", { name: "‹ Labels" }).click();
+  await page.getByRole("button", { name: "All labels" }).click();
   await page.waitForFunction(() => document.querySelectorAll(".label-row").length === 2);
   await page.getByTestId("label-file").setInputFiles(file(Buffer.from("hello").toString("base64")));
   await page.getByText("This is not a label file.").waitFor();
@@ -193,14 +194,14 @@ it("backs up every label to one file, and adds back only what is missing", async
   const page = await open();
   await make(page, /Hazelnut spread/);
   await page.waitForTimeout(900);
-  await page.getByRole("button", { name: "‹ Labels" }).click();
+  await page.getByRole("button", { name: "All labels" }).click();
   await page.locator(".thumb img").waitFor();
   // A picture of a tall label must stay inside its own row too.
   const fits = await page.evaluate(() => { const i = document.querySelector<HTMLImageElement>(".thumb img")!; i.style.aspectRatio = "7 / 10"; const [a, b] = [i.getBoundingClientRect(), i.parentElement!.getBoundingClientRect()]; return a.height <= b.height + 0.5 && a.width <= b.width + 0.5; });
   expect(fits).toBe(true);
   await page.evaluate(CAPTURE);
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("button", { name: "Save all 1 labels to a file" }).click();
+  await page.getByRole("button", { name: "Save all labels and drawings to a file" }).click();
   const saved = (await (await page.waitForFunction("window.__saved")).jsonValue()) as { name: string; data: string };
   await page.getByRole("button", { name: "Close" }).click();
   const backup = JSON.parse(Buffer.from(saved.data, "base64").toString()) as { labels: Array<Record<string, unknown>> };
@@ -217,7 +218,8 @@ it("undoes and redoes, by button and by keyboard", async () => {
   const name = page.locator(".blk-name");
   expect(await undo.isDisabled()).toBe(true);
   await page.getByRole("tab", { name: "Text" }).click();
-  await page.locator("[data-field=name] textarea").press("End");
+  // On a Mac, End scrolls and leaves the caret where it is.
+  await page.locator("[data-field=name] textarea").press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
   await page.locator("[data-field=name] textarea").pressSequentially(" extra");
   await page.getByLabel("The date on the pack").selectOption("useBy");
   await page.getByText("Use by: see date on pack").first().waitFor();
@@ -246,7 +248,7 @@ it("shows the saved products offline even after the login has expired", async ()
   });
   await ctx.setOffline(true);
   await page.goto(app.url);
-  const back = page.getByRole("button", { name: "‹ Labels" });
+  const back = page.getByRole("button", { name: "All labels" });
   if (await back.isVisible()) await back.click();
   await page.getByRole("button", { name: "New label" }).first().click();
   await page.getByText("You are offline.").waitFor();
@@ -336,4 +338,25 @@ it("fits a phone: no sideways scrolling, finger-sized targets, and pinching move
   await check("text");
   await page.getByRole("button", { name: "Export" }).click();
   await check("export");
+});
+
+it("compares a drawing with its product from 4caster", async () => {
+  const page = await open({ viewport: { width: 1200, height: 800 } });
+  await signIn(page);
+  await page.getByRole("button", { name: /Hazelnut spread/ }).waitFor();
+  await page.getByRole("button", { name: "All labels" }).click();
+  const d = await pack(["ro"], (w, f) => (f === "ingredients" ? w.replace("7,4%", "7,5%") : w));
+  await page.setInputFiles("[data-testid=pdf-file]", { name: "pack.pdf", mimeType: "application/pdf", buffer: Buffer.from(await d.engine.export([d.done])) });
+  await page.waitForSelector(".draw-layer canvas");
+  await page.getByRole("tab", { name: /^Checks/ }).click();
+  await page.getByRole("button", { name: "Set up food checks" }).click();
+  await page.getByRole("button", { name: "Choose a product" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /Hazelnut spread/ }).click();
+  // Now the name is known too, and is no longer a guess.
+  await page.getByRole("button", { name: /^Yes to all \d+$/ }).click();
+  await page.getByRole("button", { name: "‹ Checks" }).click();
+  await page.getByText("Differs from the product").first().waitFor();
+  const list = await page.locator(".issue-text").allInnerTexts();
+  expect(list).toHaveLength(1);
+  expect(list[0]).toMatch(/Ingredients: the pack has .*7,5%.*the product .*7,4%/);
 });

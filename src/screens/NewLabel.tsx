@@ -7,21 +7,19 @@ import { parseNumber } from "../model/fields";
 import { LOCALES, type Locale, type ProductSnapshot } from "../model/types";
 import { normalise } from "../rules/content";
 import { formatTime } from "../ui/dates";
+import { Frame } from "../ui/Shell";
 
 export function NewLabel({ onBack, onCreated }: { onBack: () => void; onCreated: (id: string) => void }) {
   const [product, setProduct] = useState<ProductSnapshot>();
   return (
-    <div className="page">
-      <header className="page-head">
-        <h1>New label</h1>
-        <button type="button" className="btn quiet" onClick={() => (product ? setProduct(undefined) : onBack())}>{product && configured ? "‹ Products" : "‹ Labels"}</button>
-      </header>
+    <Frame title="New label" out={product && configured ? "Back to products" : "All labels"} onOut={() => (product ? setProduct(undefined) : onBack())}>
       {product ? <Setup product={product} onCreated={onCreated} /> : <PickProduct onPick={setProduct} />}
-    </div>
+    </Frame>
   );
 }
 
-function PickProduct({ onPick }: { onPick: (p: ProductSnapshot) => void }) {
+/** `typed`: a product that is not in 4caster can be typed in too. */
+export function PickProduct({ onPick, typed: own = true }: { onPick: (p: ProductSnapshot) => void; typed?: boolean }) {
   const [cache, setCache] = useState<ProductCache>();
   const [state, setState] = useState<"loading" | "signed-out" | "ready">(configured ? "loading" : "ready");
   const [problem, setProblem] = useState<string>();
@@ -77,12 +75,12 @@ function PickProduct({ onPick }: { onPick: (p: ProductSnapshot) => void }) {
           {cache && <p className="muted small">{cache.products.length} products, loaded {formatTime(cache.at)}.</p>}
         </section>
       )}
-      <form className="stack typed" onSubmit={(e) => { e.preventDefault(); if (name.trim()) typed(); }}>
+      {own && <form className="stack typed" onSubmit={(e) => { e.preventDefault(); if (name.trim()) typed(); }}>
         <label className="field-tag"><span className="field-name">{configured ? "Or type a new one" : "What is the product called?"}</span>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name of the food" autoComplete="off" />
         </label>
         <button className={configured ? "btn" : "btn primary"} disabled={!name.trim()}>Continue</button>
-      </form>
+      </form>}
     </div>
   );
 }

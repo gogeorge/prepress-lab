@@ -12,9 +12,10 @@
     "test:e2e": "vitest run --config vitest.e2e.config.ts"
   },
   "dependencies": {
-    "@crasi/prepress": "file:vendor/crasi-prepress-0.3.0-next.1.tgz",
+    "@crasi/prepress": "0.3.0-next.1",
     "@pdf-lib/fontkit": "^1.1.1",
     "@supabase/supabase-js": "^2.121.0",
+    "@zxing/library": "^0.21.3",
     "clipper-lib": "^6.4.2",
     "paper": "^0.12.20",
     "pdf-lib": "1.17",

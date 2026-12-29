@@ -110,6 +110,21 @@ export interface PanelDoc {
 /** "day": best before. "month": month or year only, "best before end". "useBy": perishable food. */
 export type DateKind = "day" | "month" | "useBy";
 
+/** What a drawing knows about the food it is for. All optional: not every drawing is a pack. */
+export interface FoodInfo {
+  product?: ProductSnapshot;
+  company?: string;
+  date?: DateKind;
+  /** The package's largest side is under 80 cm². */
+  smallPack?: boolean;
+  /** Each page is one side of the pack, so all of it is seen at once. */
+  oneSide?: boolean;
+  /** Added on the packing line, so the artwork must leave a space for each. */
+  coded?: FieldKey[];
+  /** The most inks the printer allows for this job. */
+  maxInks?: number;
+}
+
 export interface ExportRecord {
   at: string;
   by: string;

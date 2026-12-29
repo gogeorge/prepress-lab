@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { Out } from "./Out";
 
 /** A modal: centred on a computer, a sheet from the bottom on a phone. */
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -13,7 +14,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
       <div className="sheet-body">
         <header className="sheet-head">
           <h2>{title}</h2>
-          <button type="button" className="btn quiet" onClick={onClose}>Close</button>
+          <Out name="Close" onClick={onClose} />
         </header>
         {children}
       </div>

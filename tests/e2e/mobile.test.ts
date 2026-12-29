@@ -238,3 +238,15 @@ describe("on a phone", () => {
     await page.getByRole("button", { name: /How to add the studio/ }).waitFor();
   });
 });
+
+it.each([[320, 568], [390, 780], [667, 375], [780, 360], [820, 1180], [900, 700], [1440, 860]])("keeps the title, tabs, undo and Export on screen and apart at %i × %i", async (width, height) => {
+  const page = await start({ viewport: { width, height }, ...(width < 900 ? PHONE : {}) });
+  await openPdf(page, "artwork");
+  // The longest names the tabs have.
+  await page.keyboard.press("Control+a");
+  await page.getByRole("tab", { name: "Properties" }).waitFor();
+  const all = await page.locator(".folder, .bar > .btn, .tablist button, .tabs .step").evaluateAll((l) => l.map((e) => { const r = e.getBoundingClientRect(); return { is: e.textContent || e.getAttribute("aria-label"), l: r.left, r: r.right, t: r.top, b: r.bottom, cut: e.matches("[role=tab]") && e.scrollWidth > e.clientWidth + 1 }; }));
+  expect(all).toHaveLength(7);
+  for (const a of all) { expect(a.l, `${a.is}`).toBeGreaterThanOrEqual(0); expect(a.r, `${a.is}`).toBeLessThanOrEqual(width); expect(a.cut, `${a.is}`).toBe(false); }
+  for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) expect(a.r > b.l + 1 && b.r > a.l + 1 && a.b > b.t + 1 && b.b > a.t + 1, `${a.is} over ${b.is}`).toBe(false);
+});

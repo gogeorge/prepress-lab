@@ -40,8 +40,8 @@ export function mock4caster() {
   return { state, server };
 }
 
-const CHROMIUM = "/opt/pw-browsers/chromium";
-/** Uses a preinstalled browser where there is one, else Playwright's own. */
+const CHROMIUM = process.env.CHROMIUM_PATH ?? "/opt/pw-browsers/chromium";
+/** Uses a preinstalled browser where there is one (CHROMIUM_PATH points to it), else Playwright's own. */
 export const launch = () => chromium.launch(existsSync(CHROMIUM) ? { executablePath: CHROMIUM } : {});
 
 /** Serves the built app. Each suite has its own port, so they can run side by side. */

@@ -79,7 +79,11 @@ export function nameOf(o: Obj): string {
   return KINDS[o.kind];
 }
 
-export interface Check { id: string; level: "error" | "warn" | "info"; title: string; text: string; ids: string[]; fix?: { label: string; run: (p: PageModel) => PageModel } }
+export interface Check {
+  id: string; level: "error" | "warn" | "info"; title: string; text: string; ids: string[]; fix?: { label: string; run: (p: PageModel) => PageModel };
+  /** Where the number it goes by comes from: the printer, a regulation, or us. */
+  source?: string;
+}
 
 const mm = (pt: number) => `${Math.round((pt / PT_PER_MM) * 10) / 10} mm`;
 /** What a printer would send a file back for. Nothing here reads the food text. */
@@ -139,6 +143,9 @@ export function checkPage(page: PageModel, engine: Engine): Check[] {
 
   const hidden = page.objects.filter((o) => o.hidden);
   add("hidden", "info", "Hidden objects", hidden, `${n(hidden, "One object is", "# objects are")} hidden and left out of the exported file.`);
+  // Every number has a source, also where it is only what we find sensible.
+  const OURS: Record<string, string> = { hairline: "Our default: 0.25 pt", dpi: "Our default: 250 dots per inch to look at, 150 to fix", ink: "Our default: 300%", small: "Our default: 7 pt", bleed: "Our default", edge: "Our default: 2 mm", margins: "Set by you, under Page" };
+  for (const c of out) if (OURS[c.id]) c.source = OURS[c.id]!;
   const claim = engine.claims();
   if (claim) out.push({ id: "claims", level: "info", title: "Print standard", text: `The original file says it follows ${claim}. After editing, ask the printer to check that again.`, ids: [] });
   return out;

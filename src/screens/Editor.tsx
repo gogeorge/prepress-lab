@@ -14,6 +14,7 @@ import type { ExportRecord, LabelDoc, ProductSnapshot } from "../model/types";
 import { applyFix } from "../rules/fixes";
 import { formatDay } from "../ui/dates";
 import { groupIssues } from "../ui/issues";
+import { Out } from "../ui/Out";
 import { useHistory } from "../ui/useHistory";
 import { useKeyboard } from "../ui/useKeyboard";
 import { useSheet } from "../ui/useSheet";
@@ -166,8 +167,10 @@ export function Editor({ id, onBack, onDraw }: { id: string; onBack: () => void;
   return (
     <div className={`editor${open ? " open" : ""}`} style={sheet.style}>
       <header className="bar">
-        <button type="button" className="btn quiet back" onClick={() => { flush(); onBack(); }}>‹ Labels</button>
-        <h1 title={labelTitle(doc)}>{labelTitle(doc)}</h1>
+        <div className="folder">
+          <Out name="All labels" onClick={() => { flush(); onBack(); }} />
+          <h1 title={labelTitle(doc)}>{labelTitle(doc)}</h1>
+        </div>
         <button type="button" className="btn primary" disabled={!issues} onClick={() => setExporting(true)}>Export</button>
       </header>
       {saveError && <p className="banner bad" role="alert">This label could not be saved on this device. Export it, or free up some space.</p>}

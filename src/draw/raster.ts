@@ -4,7 +4,8 @@ import { boundsOf, grow, inverse, LOOK, mapBox, mapSegs, mul, newId, newPath, st
 import { Shown } from "./pdfjs";
 import { trace, type Pixels, type TraceOptions } from "./trace";
 
-async function pixels(engine: Engine, index: number, page: PageModel, box: Box, k: number, white = false): Promise<{ canvas: HTMLCanvasElement; px: Pixels }> {
+/** A part of the page as seen, `k` pixels to the point. */
+export async function pixels(engine: Engine, index: number, page: PageModel, box: Box, k: number, white = false): Promise<{ canvas: HTMLCanvasElement; px: Pixels }> {
   const s = await Shown.load(await engine.preview(index, page), index);
   try {
     const canvas = await s.draw({ k, x: -box[0] * k, y: -box[1] * k }, (box[2] - box[0]) * k, (box[3] - box[1]) * k, white, 1);

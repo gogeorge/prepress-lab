@@ -1,3 +1,4 @@
+import type { FieldKey, Locale } from "../model/types";
 import { track, type Track } from "./curves";
 
 /**
@@ -57,6 +58,17 @@ export const LOOK: Look = { fill: BLACK, stroke: BLACK, w: 1, cap: 0, join: 0, m
 /** A mask, in page points. Letters used as a mask are kept as text; `segs` is then the box around them. */
 export interface Clip { id: string; segs: readonly Seg[]; eo: boolean; text?: ReadonlyArray<{ m: Mat; runs: readonly Run[] }> }
 
+/** What an object says on a food pack. Several can share one: a paragraph is many lines, a table many cells. */
+export interface Tag {
+  field: FieldKey;
+  /** For text that differs by language. Without it, the text is for every language on the pack. */
+  locale?: Locale;
+  /** Added on the packing line, so not in the artwork. The object is the empty space for it. */
+  coded?: true;
+  /** The words, typed by a person, where the artwork only has their shapes. */
+  says?: string;
+}
+
 interface Base {
   id: string;
   /** Object space to page. */
@@ -72,6 +84,7 @@ interface Base {
   name?: string;
   /** A measurement drawn into the artwork, which is easily left in by mistake. */
   note?: true;
+  tag?: Tag;
 }
 export interface PathObj extends Base { kind: "path"; segs: readonly Seg[]; fill: "" | "nz" | "eo"; stroke: boolean }
 /** `c` is the character code as stored, `u` the text it stands for, `w` its width and `k` the kerning after it, in thousandths. An empty `c` is a gap. */

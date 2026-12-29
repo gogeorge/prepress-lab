@@ -85,7 +85,7 @@ it("takes a label over as a drawing and leaves the label alone", async () => {
   expect(pdf.trim).toEqual([120, 80]);
   expect(pdf.lines.join(" ")).toContain("375 g");
   await page.getByRole("button", { name: "Close" }).click();
-  await page.getByRole("button", { name: "‹ Labels" }).click();
+  await page.getByRole("button", { name: "All labels" }).click();
   await page.locator(".label-row").nth(1).waitFor();
   expect(await page.locator(".label-row").count()).toBe(2);
 });
@@ -102,7 +102,7 @@ it("says so when a file is not a PDF or a picture", async () => {
 it("masks, groups, turns, adds a spot colour and a font", async () => {
   const page = await start();
   await openPdf(page, "effects");
-  await page.getByRole("button", { name: "‹ Labels" }).click();
+  await page.getByRole("button", { name: "All labels" }).click();
   await page.getByRole("button", { name: "Blank drawing" }).click();
   await page.getByLabel("Width, mm").fill("80");
   await page.getByLabel("Height, mm").fill("50");

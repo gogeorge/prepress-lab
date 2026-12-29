@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Editor } from "./screens/Editor";
 import { Home } from "./screens/Home";
 import { NewLabel } from "./screens/NewLabel";
+import { Shell, type Place } from "./ui/Shell";
 
 /** The PDF editor is large, so it loads when a drawing is opened. */
 const Draw = lazy(() => import("./screens/Draw"));
@@ -20,13 +21,16 @@ export function App({ onUpdate }: { onUpdate: (ready: (apply: () => void) => voi
 
   const id = route.startsWith("label/") ? route.slice(6) : undefined;
   const drawing = route.startsWith("draw/") ? route.slice(5) : undefined;
+  const place: Place = route === "new" ? "labels" : route === "labels" || route === "drawings" ? route : "";
   return (
     <>
       {update && !id && !drawing && <div className="banner update" role="status"><span>A new version of the studio is ready.</span><button type="button" className="btn" onClick={update}>Reload</button></div>}
       {drawing ? <Suspense fallback={<p className="muted pad">Opening…</p>}><Draw key={drawing} id={drawing} onBack={() => go("")} /></Suspense>
         : id ? <Editor key={id} id={id} onBack={() => go("")} onDraw={(n) => go(`draw/${n}`)} />
-        : route === "new" ? <NewLabel onBack={() => go("")} onCreated={(n) => location.replace(`#/label/${n}`)} />
-        : <Home onOpen={(n) => go(`label/${n}`)} onDraw={(n) => go(`draw/${n}`)} onNew={() => go("new")} />}
+        : <Shell at={place} onGo={go}>
+          {route === "new" ? <NewLabel onBack={() => go("")} onCreated={(n) => location.replace(`#/label/${n}`)} />
+            : <Home at={place} onOpen={(n) => go(`label/${n}`)} onDraw={(n) => go(`draw/${n}`)} onNew={() => go("new")} />}
+        </Shell>}
     </>
   );
 }

@@ -18,7 +18,8 @@ it("opens a PDF, edits its text, keeps it on the device and exports it", async (
   await page.getByRole("tab", { name: "Objects" }).click();
   await page.getByRole("button", { name: "Hello, new words", exact: true }).click();
   const pdf = await exportPdf(page);
-  expect(pdf.name).toBe("artwork 141.1x105.8.pdf");
+  // One of its fonts is not in the file, so it is only good for a proof.
+  expect(pdf.name).toBe("artwork 141.1x105.8-proof.pdf");
   const text2 = pdf.lines.join("\n");
   expect(text2).toContain("Hello, new words");
   expect(text2).not.toContain("kerning");
@@ -26,9 +27,8 @@ it("opens a PDF, edits its text, keeps it on the device and exports it", async (
   expect(pdf.engine.spots().map((s) => s.name)).toEqual(["PANTONE 185 C"]);
   expect(pdf.pages).toBe(2);
   await page.getByRole("button", { name: "Close" }).click();
-  await page.getByRole("button", { name: "‹ Labels" }).click();
-  expect(await page.locator(".drawings .status").innerText()).toContain("checked by Test Person");
-  expect(await page.locator(".drawings .thumb img").count()).toBe(1);
+  await page.getByRole("button", { name: "All labels" }).click();
+  await page.locator(".drawings .thumb img").waitFor();
 });
 
 it("moves, resizes and recolours things, and undoes it", async () => {

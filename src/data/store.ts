@@ -1,5 +1,5 @@
 import type { PageModel } from "../draw/model";
-import type { LabelDoc, ProductSnapshot } from "../model/types";
+import type { FoodInfo, LabelDoc, ProductSnapshot } from "../model/types";
 
 /** Labels, products and settings kept on this device, in IndexedDB. */
 const DB = "prepress-studio";
@@ -76,11 +76,11 @@ export interface Drawing {
   exports: Array<{ at: string; by: string; file: string }>;
 }
 /** One entry per page of the file; null until it was opened. */
-export interface DrawingPages { pages: Array<PageModel | null>; at: number }
+export interface DrawingPages { pages: Array<PageModel | null>; at: number; food?: FoodInfo }
 
 export const listDrawings = async (): Promise<Drawing[]> =>
   (await run<Drawing[]>("drawings", "readonly", (s) => s.getAll())).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-export async function getDrawing(id: string): Promise<{ drawing: Drawing; pages: DrawingPages; file: Uint8Array } | undefined> {
+export async function getDrawing(id: string): Promise<StoredDrawing | undefined> {
   const drawing = await run<Drawing | undefined>("drawings", "readonly", (s) => s.get(id));
   const [pages, file] = await Promise.all([getKv<DrawingPages>(`drawing-pages:${id}`), getKv<Uint8Array>(`drawing-file:${id}`)]);
   return drawing && pages && file ? { drawing, pages, file } : undefined;
@@ -120,22 +120,55 @@ export interface ProductCache {
 export const getPreview = (id: string) => getKv<string>(`preview:${id}`);
 export const savePreview = (id: string, dataUrl: string) => setKv(`preview:${id}`, dataUrl);
 
-/** Checks a label file before it is stored. Throws with a message for the user. */
-export function parseLabelFile(json: string): LabelDoc[] {
+/** Checks a label or backup file before it is stored. Throws with a message for the user. */
+export function parseFile(json: string): { labels: LabelDoc[]; drawings: StoredDrawing[] } {
   let d: unknown;
   try {
     d = JSON.parse(json);
   } catch {
     throw new Error("This is not a label file.");
   }
-  const backup = (d as Backup | null)?.backup === 1 ? (d as Backup).labels : undefined;
-  return Array.isArray(backup) ? backup.map(checkLabel) : [checkLabel(d as Partial<LabelDoc>)];
+  const backup = d as Backup | null;
+  if (backup?.backup !== 1 || !Array.isArray(backup.labels)) return { labels: [checkLabel(d as Partial<LabelDoc>)], drawings: [] };
+  return { labels: backup.labels.map(checkLabel), drawings: Array.isArray(backup.drawings) ? backup.drawings.map(checkDrawing) : [] };
 }
 
+export interface StoredDrawing { drawing: Drawing; pages: DrawingPages; file: Uint8Array }
 export interface Backup {
   backup: 1;
   at: string;
   labels: LabelDoc[];
+  /** Not in backups made before drawings were part of them. The file is base64. */
+  drawings?: Array<{ drawing: Drawing; pages: DrawingPages; file: string }>;
+}
+
+function checkDrawing(d: NonNullable<Backup["drawings"]>[number]): StoredDrawing {
+  const [m, p] = [d?.drawing, d?.pages];
+  const ok =
+    typeof m?.id === "string" && typeof m.title === "string" && typeof m.updatedAt === "string" && Array.isArray(m.sizeMm) && m.sizeMm.length === 2 && m.sizeMm.every((n) => Number.isFinite(n) && n > 0) &&
+    Array.isArray(p?.pages) && p.pages.length > 0 && p.pages.every((x) => x === null || Array.isArray(x?.objects)) && typeof d.file === "string";
+  const file = ok ? fromBase64(d.file) : undefined;
+  // The pages point into the PDF, so one without the other is of no use.
+  if (!file || !String.fromCharCode(...file.subarray(0, 1024)).includes("%PDF-")) throw new Error("A drawing in this file is damaged, so nothing was added.");
+  return { drawing: { ...m, exports: Array.isArray(m.exports) ? m.exports : [] }, pages: { pages: p.pages, at: Number.isInteger(p.at) && p.at >= 0 ? p.at : 0, ...(p.food ? { food: p.food } : {}) }, file };
+}
+
+/** In steps, because a whole file is too many arguments for one call. A multiple of 3 keeps the pieces joinable. */
+const STEP = 3 * 4096;
+export function toBase64(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += STEP) out += btoa(String.fromCharCode(...bytes.subarray(i, i + STEP)));
+  return out;
+}
+export function fromBase64(text: string): Uint8Array | undefined {
+  try {
+    const s = atob(text);
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  } catch {
+    return undefined;
+  }
 }
 
 function checkLabel(d: Partial<LabelDoc>): LabelDoc {
@@ -161,4 +194,15 @@ export async function addLabels(docs: LabelDoc[]): Promise<{ added: LabelDoc[]; 
     added.push(doc);
   }
   return { added, skipped: docs.length - added.length };
+}
+/** The same for drawings. */
+export async function addDrawings(list: StoredDrawing[]): Promise<{ added: number; skipped: number }> {
+  let added = 0;
+  for (const { drawing, pages, file } of list) {
+    const here = await run<Drawing | undefined>("drawings", "readonly", (s) => s.get(drawing.id));
+    if (here?.updatedAt === drawing.updatedAt) continue;
+    await saveDrawing(here ? { ...drawing, id: crypto.randomUUID() } : drawing, pages, file);
+    added++;
+  }
+  return { added, skipped: list.length - added };
 }

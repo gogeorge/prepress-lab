@@ -1,4 +1,5 @@
 import { saveDrawing, type Drawing } from "../data/store";
+import type { FoodInfo } from "../model/types";
 import { Engine } from "./engine";
 import { PT_PER_MM, type PageModel } from "./model";
 
@@ -12,12 +13,12 @@ const fresh = (title: string, page: PageModel): Drawing => {
   return { id: crypto.randomUUID(), title, createdAt: at, updatedAt: at, sizeMm: sizeOf(page), exports: [] };
 };
 
-/** Takes a PDF apart and keeps it as a drawing. Gives its id. */
-export async function openPdf(bytes: ArrayBuffer | Uint8Array, name: string): Promise<string> {
+/** Takes a PDF apart and keeps it as a drawing. Gives its id. `known`: what a label it came from says about it. */
+export async function openPdf(bytes: ArrayBuffer | Uint8Array, name: string, known?: { food: FoodInfo; tag: (p: PageModel) => PageModel }): Promise<string> {
   const engine = await Engine.open(bytes);
-  const first = engine.readPage(0);
+  const first = known ? known.tag(engine.readPage(0)) : engine.readPage(0);
   const d = fresh(name.replace(/\.(pdf|ai)$/i, "") || "Drawing", first);
-  await saveDrawing(d, { pages: Array.from({ length: engine.pageCount }, (_, i) => (i ? null : first)), at: 0 }, await engine.store());
+  await saveDrawing(d, { pages: Array.from({ length: engine.pageCount }, (_, i) => (i ? null : first)), at: 0, ...(known ? { food: known.food } : {}) }, await engine.store());
   return d.id;
 }
 export async function blankDrawing(title: string, wMm: number, hMm: number, bleedMm: number): Promise<string> {

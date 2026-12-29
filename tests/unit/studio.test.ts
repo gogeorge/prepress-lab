@@ -1,6 +1,6 @@
 import type { Issue } from "@crasi/prepress";
 import { describe, expect, it } from "vitest";
-import { parseLabelFile } from "../../src/data/store";
+import { parseFile } from "../../src/data/store";
 import { formatGrams, formatNet, parseNumber, resetField, resolve, setField } from "../../src/model/fields";
 import { isOutdated, snapshotFrom } from "../../src/model/product";
 import { STRINGS } from "../../src/model/strings";
@@ -228,12 +228,12 @@ describe("additive functions", () => {
 describe("label files", () => {
   it("come back as they were, and anything else is refused", () => {
     const d = label();
-    expect(parseLabelFile(JSON.stringify(d))).toEqual([d]);
+    expect(parseFile(JSON.stringify(d))).toEqual({ labels: [d], drawings: [] });
     const two = [d, { ...d, id: "u" }];
-    expect(parseLabelFile(JSON.stringify({ backup: 1, at: "2026-12-01T00:00:00Z", labels: two }))).toEqual(two);
+    expect(parseFile(JSON.stringify({ backup: 1, at: "2026-12-01T00:00:00Z", labels: two })), "a backup from before drawings were in it").toEqual({ labels: two, drawings: [] });
     // One bad label refuses the whole file, before anything is stored.
-    expect(() => parseLabelFile(JSON.stringify({ backup: 1, labels: [d, {}] }))).toThrow("not a label file");
-    for (const bad of ["", "[]", "null", "{}", JSON.stringify({ ...d, panels: 1 }), JSON.stringify({ ...d, locale: "xx" })]) expect(() => parseLabelFile(bad)).toThrow("not a label file");
-    expect(() => parseLabelFile(JSON.stringify({ ...d, schema: 2 }))).toThrow("newer version");
+    expect(() => parseFile(JSON.stringify({ backup: 1, labels: [d, {}] }))).toThrow("not a label file");
+    for (const bad of ["", "[]", "null", "{}", JSON.stringify({ ...d, panels: 1 }), JSON.stringify({ ...d, locale: "xx" })]) expect(() => parseFile(bad)).toThrow("not a label file");
+    expect(() => parseFile(JSON.stringify({ ...d, schema: 2 }))).toThrow("newer version");
   });
 });

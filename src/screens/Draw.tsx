@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PackResult } from "../check/fromDrawing";
+import { checkAll, checkDrawing } from "../check/run";
+import type { FoodInfo } from "../model/types";
 import { getDrawing, saveDrawing, savePreview, type Drawing, type DrawingPages } from "../data/store";
 import { build, gradientEnds, gradientMatrix, gradientOver, spread, swap, takeLook } from "../draw/actions";
 import { ChecksPanel } from "../draw/ChecksPanel";
@@ -6,7 +9,7 @@ import { inkCss, paintCss, rgbToCmyk } from "../draw/colour";
 import { IconButton } from "../draw/controls";
 import { DrawCanvas, type CanvasHandle, type FreeTool, type HandPoint, type Tool } from "../draw/DrawCanvas";
 import { DrawExport } from "../draw/DrawExport";
-import { checkPage, isShape, toCmyk, type Check } from "../draw/edits";
+import { isShape, toCmyk } from "../draw/edits";
 import { Engine } from "../draw/engine";
 import { readPicture, sizeOf } from "../draw/files";
 import {
@@ -30,6 +33,7 @@ import { Properties, type Edit, type Pin } from "../draw/Properties";
 import { paragraphAround, setFont, textRun } from "../draw/text";
 import { NudgeBar, QuickBar, type Action } from "../draw/TouchBar";
 import { say, UnitContext } from "../draw/units";
+import { Out } from "../ui/Out";
 import { useHistory } from "../ui/useHistory";
 import { useKeyboard } from "../ui/useKeyboard";
 import { useSheet } from "../ui/useSheet";
@@ -74,7 +78,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const sheet = useSheet(open, setOpen);
   const [exporting, setExporting] = useState(false);
   const [penPoints, setPenPoints] = useState(0);
-  const [checks, setChecks] = useState<Check[]>();
+  const [result, setResult] = useState<PackResult>();
   const [, bump] = useState(0);
   const [prefs, setPrefs] = useState<Prefs>(PREFS);
   const changePrefs = useCallback((n: Partial<Prefs>) => setPrefs((p) => { const next = { ...p, ...n }; savePrefs(next); return next; }), []);
@@ -129,7 +133,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       if (!on) return;
       const l = { drawing: got.drawing, engine };
       live.current = l;
-      latest.current = { pages, at };
+      latest.current = { ...got.pages, pages, at };
       setPrefs(set);
       setLoaded(l);
       setDoc(latest.current);
@@ -160,6 +164,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
     history.record(d, field);
     put({ ...d, pages: d.pages.map((p, i) => (i === d.at ? next : p)) });
   }, [history.record, put]);
+  const tell = useCallback((food: FoodInfo, field?: string) => { const d = latest.current; if (!d) return; history.record(d, field); put({ ...d, food }); }, [history.record, put]);
   const step = useCallback((to: "past" | "future") => {
     const d = latest.current;
     const n = d && history.step(to, d);
@@ -189,9 +194,11 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   const engine = loaded?.engine;
   useEffect(() => {
     if (!page || !engine) return;
-    const t = setTimeout(() => setChecks(checkPage(page, engine)), 250);
-    return () => clearTimeout(t);
-  }, [page, engine, engine?.version]);
+    let on = true;
+    const t = setTimeout(() => void checkDrawing(engine, latest.current!).then((r) => { if (on) setResult(r); }, (e: unknown) => { console.error(e); if (on) setProblem("The checks could not run on this page."); }), 250);
+    return () => { on = false; clearTimeout(t); };
+    // What the other pages say counts too, but they do not change while this one is open.
+  }, [page, engine, engine?.version, doc?.food]);
 
   const select = useCallback((ids: Iterable<string>, into?: readonly string[]) => { setSel(new Set(ids)); if (into) setInside(into); setNode(undefined); setGuide(undefined); }, []);
   const chooseGuide = useCallback((g: string | undefined) => { setGuide(g); if (g) { setSel(new Set()); setNode(undefined); } }, []);
@@ -403,9 +410,9 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
     try {
       const pages = d.pages[at] ? d.pages : d.pages.map((p, i) => (i === at ? l.engine.readPage(at) : p));
       select([], []);
-      setChecks(undefined);
+      setResult(undefined);
       setRule(undefined);
-      put({ pages, at }, false);
+      put({ ...d, pages, at }, false);
       requestAnimationFrame(() => canvas.current?.fit());
     } catch { setProblem("This page could not be read."); }
   };
@@ -523,6 +530,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   if (loaded === null || !doc || !page || !engine) return <div className="pad stack"><p>{problem ?? "This drawing is not on this device."}</p><button type="button" className="btn" onClick={onBack}>All labels</button></div>;
 
   const title = live.current?.drawing.title ?? loaded.drawing.title;
+  const checks = result?.checks;
   const errors = checks?.filter((c) => c.level === "error").length ?? 0;
   const count = checks?.filter((c) => c.level !== "info").length ?? 0;
   const choose = (t: Tab) => { if (tab === t && open) setOpen(false); else show(t); };
@@ -563,15 +571,17 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
     <UnitContext value={prefs.unit}>
     <div className={`editor drawing${open ? " open" : ""}${prefs.rulers ? " ruled" : ""}`} style={sheet.style}>
       <header className="bar">
-        <button type="button" className="btn quiet back" onClick={() => void flush().then(onBack)}>‹ Labels</button>
-        <h1><button type="button" className="rename" title={`${title}. Tap to rename.`} onClick={rename}>{title}</button></h1>
-        {doc.pages.length > 1 && (
-          <span className="pager" role="group" aria-label="Page">
-            <button type="button" className="step" aria-label="Previous page" disabled={doc.at === 0} onClick={() => goPage(doc.at - 1)}>‹</button>
-            <span>{doc.at + 1} / {doc.pages.length}</span>
-            <button type="button" className="step" aria-label="Next page" disabled={doc.at === doc.pages.length - 1} onClick={() => goPage(doc.at + 1)}>›</button>
-          </span>
-        )}
+        <div className="folder">
+          <Out name="All labels" onClick={() => void flush().then(onBack)} />
+          <h1><button type="button" className="rename" title={`${title}. Tap to rename.`} onClick={rename}>{title}</button></h1>
+          {doc.pages.length > 1 && (
+            <span className="pager" role="group" aria-label="Page">
+              <button type="button" className="step" aria-label="Previous page" disabled={doc.at === 0} onClick={() => goPage(doc.at - 1)}>‹</button>
+              <span>{doc.at + 1} / {doc.pages.length}</span>
+              <button type="button" className="step" aria-label="Next page" disabled={doc.at === doc.pages.length - 1} onClick={() => goPage(doc.at + 1)}>›</button>
+            </span>
+          )}
+        </div>
         <button type="button" className="btn primary" disabled={!checks} onClick={() => setExporting(true)}>Export</button>
       </header>
       {(saveError || problem) && (
@@ -615,12 +625,12 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
           onReplaceImage={(x) => { replacing.current = x; pictures.current?.click(); }} onAddFont={() => fontFile.current?.click()} onProblem={setProblem}
           pin={pin} onPin={setPin} arrange={arrange} onArrange={setArrange} last={last} ink={(g) => canvas.current?.ink(g) ?? Promise.resolve([])} studio={studio!} onTrial={showTrial} onTool={setTool} onCopy={doCopy} onPaste={clipboard && paste} onNudge={() => { setTool("select"); setNudging(true); }} />}
         {tab === "objects" && <ObjectsPanel engine={engine} page={page} sel={selectedOnPage} inside={inside} onSelect={select} onChange={change} />}
-        {tab === "checks" && <ChecksPanel checks={checks} onShow={(c) => { setTool("select"); select(c.ids, []); }} onFix={(f) => change(f(now()))} />}
+        {tab === "checks" && <ChecksPanel result={result} page={page} food={doc.food ?? {}} onShow={(ids) => { setTool("select"); select(ids, []); }} onPage={change} onFood={tell} />}
       </section>
       <input ref={pictures} type="file" hidden data-testid="picture-file" accept="image/*,.svg,.pdf,.ai,application/pdf" onChange={(e) => { void addFiles(e.target.files?.[0]); e.target.value = ""; }} />
       <input ref={fontFile} type="file" hidden data-testid="font-file" accept=".ttf,.otf,font/ttf,font/otf" onChange={(e) => { void addFont(e.target.files?.[0]); e.target.value = ""; }} />
       {exporting && checks && (
-        <DrawExport drawing={live.current!.drawing} checks={checks} pages={doc.pages.length} make={() => engine.export(doc.pages.map((p) => p ?? undefined), title)} picture={(dpi, clear) => pagePicture(engine, doc.at, page, dpi, clear)} onClose={() => setExporting(false)}
+        <DrawExport drawing={live.current!.drawing} check={() => checkAll(engine, doc)} pages={doc.pages.length} make={() => engine.export(doc.pages.map((p) => p ?? undefined), title)} picture={(dpi, clear) => pagePicture(engine, doc.at, page, dpi, clear)} onClose={() => setExporting(false)}
           onExported={(r) => { const l = live.current; if (l) { live.current = { ...l, drawing: { ...l.drawing, exports: [r, ...l.drawing.exports].slice(0, 50) } }; pending.current = true; void flush(); } }} />
       )}
     </div>

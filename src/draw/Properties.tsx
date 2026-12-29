@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { TagFields } from "../check/TagFields";
 import { Arrange, type ArrangeState } from "./Arrange";
 import { gradientEnds, gradientMatrix, gradientOver } from "./actions";
 import { ColourEditor } from "./ColourEditor";
@@ -129,6 +130,7 @@ function Chosen(props: Props & { on: Obj[] }) {
     <div className="fields props">
       {single?.kind === "path" && props.node !== undefined && <NodeRow {...props} o={single} />}
       {texts.length === on.length && <TextFields {...props} texts={texts} />}
+      <TagFields key={on.map((o) => o.id).join().slice(0, 200)} page={page} on={on} apply={apply} />
       {painted.length > 0 && <>
         <ColourEditor title="Fill" value={fill.v} mixed={fill.mixed} swatches={colours} engine={engine} open={open === "fill"} onOpen={() => setOpen(open === "fill" ? undefined : "fill")} onSet={(p, f) => map((o) => setFill(o, p), f)} {...shade(setFill, fill.mixed ? undefined : fill.v)} />
         {!fill.mixed && engine.gradientOf(fill.v) && <div className="chips"><button type="button" className="chip" onClick={() => props.onTool("gradient")}>Place the gradient on the drawing</button></div>}

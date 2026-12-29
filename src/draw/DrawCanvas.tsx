@@ -214,6 +214,8 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
       }
       setFailed(false);
     } catch (e) {
+      // Someone who leaves while the picture is made stops it. That is not a failure.
+      if (!area.current) return;
       console.error(e);
       setFailed(true);
     } finally {
@@ -893,6 +895,7 @@ export const DrawCanvas = forwardRef<CanvasHandle, Props>(function DrawCanvas(pr
           <polygon className="mark-bleed" points={boxPx(mapBox(page.bleed, S))} />
           <polygon className="mark-trim" points={boxPx(mapBox(page.trim, S))} />
           {layout.map((c) => <polygon key={c.join()} className="mark-margin" points={boxPx(c)} />)}
+          {page.objects.map((o) => o.tag?.coded && !o.hidden && <polygon key={o.id} className="mark-coded" points={boxPx(mapBox(bounds(o), S))} />)}
           {ownGuides.map((g) => { if (drag.kind === "guide" && drag.id === g.id) return null; const c = at(V, g.at, g.at); return <line key={g.id} className={g.id === props.guide ? "mark-own on" : "mark-own"} data-guide={g.axis} {...(g.axis === "x" ? { x1: c.x, x2: c.x, y1: 0, y2: size.h } : { y1: c.y, y2: c.y, x1: 0, x2: size.w })} />; })}
           {drag.kind === "none" && hover.size > 0 && <g className="mark-hover" transform={css(SV)}>{page.objects.filter((o) => hover.has(o.id) && !sel.has(o.id)).slice(0, 80).map(outline)}</g>}
           {chosen.length > 0 && chosen.length <= 80 && !bending && <g className="mark-on" transform={css(mul(S, LV))}>{chosen.map(outline)}</g>}

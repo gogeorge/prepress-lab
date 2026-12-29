@@ -255,12 +255,14 @@ export function reflow(lines: readonly TextObj[], change: (line: TextObj) => Tex
     const runs = tidy(cells.map(({ r, g }) => ({ ...r, glyphs: [g] })));
     const lw = lineWidth(runs);
     const x = edge - { start: 0, middle: lw / 2, end: lw }[anchor];
-    const { block: _block, ...base } = b.line;
+    // A line keeps what it was tagged as, and one that is added goes on from the last.
+    const { block: _block, tag: _tag, ...base } = b.line;
+    const tag = (old ?? b.lines.at(-1)!).tag;
     const marks = { groups: many && !b.line.groups.length ? [group] : b.line.groups, ...(b.line.anchor ? { anchor: b.line.anchor } : {}), ...(many ? { block: { w, lead } } : {}) };
     // A line nothing changed in keeps its exact place and spacing.
     if (old && o.lead === undefined && looks(old) === looks({ ...old, runs })) return { ...old, ...marks };
     return {
-      ...base, id: old?.id ?? newId(), runs: runs.length ? runs : [{ ...st, glyphs: [] }], m: mul(move(x, y), b.line.m), ...marks,
+      ...base, id: old?.id ?? newId(), runs: runs.length ? runs : [{ ...st, glyphs: [] }], m: mul(move(x, y), b.line.m), ...marks, ...(tag ? { tag } : {}),
     };
   });
 }

@@ -26,6 +26,14 @@ const COLUMN_EM = 1.2;
 /** A gap this wide reads as a space when the file has none there. */
 const SPACE_EM = 0.18;
 
+/** The process inks a plain colour operator prints with. */
+function inkOfOp(op: string, a: readonly Operand[], out: Set<string>): void {
+  const v = a.map((x) => (typeof x === "number" ? x : 0));
+  if (op === "k" || op === "K") ["Cyan", "Magenta", "Yellow", "Black"].forEach((n, i) => { if ((v[i] ?? 0) > 0.001) out.add(n); });
+  if ((op === "g" || op === "G") && (v[0] ?? 0) < 0.999) out.add("Black");
+  if ((op === "rg" || op === "RG") && v.some((x) => x < 0.999)) (v.every((x) => x < 0.001) ? ["Black"] : ["Cyan", "Magenta", "Yellow", "Black"]).forEach((n) => out.add(n));
+}
+
 export class Engine implements FontSource {
   private readonly fonts = new Map<string, FontInfo>();
   private readonly spaces = new Map<string, Space>();
@@ -134,6 +142,56 @@ export class Engine implements FontSource {
       if (name && name !== "All" && name !== "None" && !found.has(name)) found.set(name, ref.toString());
     }
     return [...found].map(([name, key]) => ({ key, name })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+  /** A spot colour of the file at full strength, in CMYK. */
+  spotCmyk(name: string): readonly number[] | undefined { const s = this.spots().find((x) => x.name === name); return s && this.space(s.key).cmyk; }
+  private readonly inked = new Map<string, string[]>();
+  /** The inks in a picture, a group or a pattern of the file. */
+  inksIn(key: string): string[] {
+    let list = this.inked.get(key);
+    if (!list) { const out = new Set<string>(); this.gatherInks(this.lookup(key), out, new Set()); this.inked.set(key, (list = [...out])); }
+    return list;
+  }
+  /** The same for artwork that is kept as the file has it. */
+  inksOfOps(ops: readonly Op[]): string[] {
+    const out = new Set<string>();
+    for (const { op, a } of ops) {
+      inkOfOp(op, a, out);
+      for (const x of a) if (x && typeof x === "object" && "k" in x && "r" in x && x.r !== "Font") for (const n of this.inksIn(x.k)) out.add(n);
+    }
+    return [...out];
+  }
+  private gatherInks(o: PDFObject | undefined, out: Set<string>, seen: Set<PDFObject>): void {
+    if (!o || seen.has(o) || seen.size > 5000) return;
+    seen.add(o);
+    const ctx = this.doc.context;
+    const space = (s: PDFObject | undefined): void => {
+      if (s instanceof PDFName) { const n = s.decodeText(); if (/CMYK|RGB/.test(n)) ["Cyan", "Magenta", "Yellow", "Black"].forEach((x) => out.add(x)); else if (/Gray/.test(n)) out.add("Black"); return; }
+      if (!(s instanceof PDFArray)) return;
+      const type = nameText(s.lookup(0));
+      if (type === "Indexed" || type === "Pattern") return space(s.size() > 1 ? s.lookup(1) : undefined);
+      const r = readSpace(s, ctx);
+      if (r.kind === "spot" || r.kind === "spots") r.names.filter((n) => n !== "None").forEach((n) => out.add(n));
+      else space(N(r.like === "gray" ? "DeviceGray" : "DeviceCMYK"));
+    };
+    if (o instanceof PDFArray) return space(o);
+    const d = o instanceof PDFDict ? o : o instanceof PDFStream ? o.dict : undefined;
+    if (!d) return;
+    if (!isTrue(d.lookup(N("ImageMask")))) space(d.lookup(N("ColorSpace")));
+    this.gatherInks(d.lookup(N("Shading")), out, seen);
+    const res = d.lookup(N("Resources"));
+    if (!(res instanceof PDFDict)) return;
+    for (const c of ["XObject", "Shading", "Pattern"]) { const list = res.lookup(N(c)); if (list instanceof PDFDict) for (const k of list.keys()) this.gatherInks(list.lookup(k), out, seen); }
+    const spaces = res.lookup(N("ColorSpace"));
+    const bytes = streamBytes(o);
+    if (!bytes) return;
+    try {
+      for (const { op, a } of readOps(bytes)) {
+        inkOfOp(op, a, out);
+        const n = a[0];
+        if ((op === "cs" || op === "CS") && isName(n) && spaces instanceof PDFDict && spaces.has(N(n.n))) space(spaces.lookup(N(n.n)));
+      }
+    } catch { /* What cannot be read is not counted. */ }
   }
   addSpot(name: string, cmyk: readonly number[]): string {
     const here = this.spots().find((s) => s.name === name);

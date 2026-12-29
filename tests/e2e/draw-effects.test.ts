@@ -166,7 +166,7 @@ it("copies between drawings, and gives one look to another", async () => {
   await press(page, "Control+a");
   await marks(page).toBe(2);
   await press(page, "Control+c");
-  await page.getByRole("button", { name: "‹ Labels" }).click();
+  await page.getByRole("button", { name: "All labels" }).click();
   at = await fresh(page);
   await press(page, "m");
   await drag(page, await at(60, 60), await at(90, 90));
