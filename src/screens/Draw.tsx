@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PackResult } from "../check/fromDrawing";
 import { checkAll, checkDrawing } from "../check/run";
 import type { FoodInfo } from "../model/types";
+import type { OtherPack } from "../rules/sharedCode";
+import { otherPacks } from "../data/others";
 import { getDrawing, saveDrawing, savePreview, type Drawing, type DrawingPages } from "../data/store";
 import { build, gradientEnds, gradientMatrix, gradientOver, spread, swap, takeLook } from "../draw/actions";
 import { ChecksPanel } from "../draw/ChecksPanel";
@@ -43,7 +45,7 @@ import { useKeyboard } from "../ui/useKeyboard";
 import { useSheet } from "../ui/useSheet";
 
 type Tab = "props" | "objects" | "checks";
-interface Loaded { drawing: Drawing; engine: Engine }
+interface Loaded { drawing: Drawing; engine: Engine; /** The other labels and drawings on this device. They do not change while this one is open. */ others: OtherPack[] | undefined }
 /** Copied objects, for other pages and other drawings. */
 let clipboard: { from: Engine; page: PageModel; objects: Obj[] } | undefined;
 
@@ -134,7 +136,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
   useEffect(() => {
     let on = true;
     void (async () => {
-      const [got, set] = await Promise.all([getDrawing(id), loadPrefs()]);
+      const [got, set, others] = await Promise.all([getDrawing(id), loadPrefs(), otherPacks(id).catch(() => undefined)]);
       if (!got) { if (on) setLoaded(null); return; }
       const engine = await Engine.open(got.file);
       const pages = [...got.pages.pages];
@@ -142,7 +144,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       savedVersion.current = engine.version;
       if (!pages[at]) { pages[at] = engine.readPage(at); pending.current = true; }
       if (!on) return;
-      const l = { drawing: got.drawing, engine };
+      const l = { drawing: got.drawing, engine, others };
       live.current = l;
       latest.current = { ...got.pages, pages, at };
       setPrefs(set);
@@ -202,12 +204,25 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
     return () => { document.removeEventListener("visibilitychange", away); window.removeEventListener("pagehide", leave); void flush(); };
   }, [flush]);
 
+  /** Keeps the barcode numbers of a page beside the drawing, for the checks of other packs. Not an edit: the date stays. */
+  const noteCodes = useCallback((d: DrawingPages, codes: string[]) => {
+    const l = live.current;
+    if (!l) return;
+    const { codes: had, product: was, ...rest } = l.drawing;
+    const p = d.food?.product;
+    const now = { codes: d.pages.map((_, i) => (i === d.at ? codes : had?.[i] ?? null)), ...(p ? { product: { ...(p.id ? { id: p.id } : {}), ...(p.sku ? { sku: p.sku } : {}), ...(p.name ? { name: p.name } : {}) } } : {}) };
+    if (JSON.stringify(now) === JSON.stringify({ codes: had, ...(was ? { product: was } : {}) })) return;
+    live.current = { ...l, drawing: { ...rest, ...now } };
+    pending.current = true;
+    void flush();
+  }, [flush]);
+
   const page = doc?.pages[doc.at] ?? undefined;
   const engine = loaded?.engine;
   useEffect(() => {
     if (!page || !engine) return;
     let on = true;
-    const t = setTimeout(() => void checkDrawing(engine, latest.current!).then((r) => { if (on) setResult(r); }, (e: unknown) => { console.error(e); if (on) setProblem("The checks could not run on this page."); }), 250);
+    const t = setTimeout(() => { const d = latest.current!; void checkDrawing(engine, d, loaded.others).then((r) => { if (on) { setResult(r); noteCodes(d, r.codes); } }, (e: unknown) => { console.error(e); if (on) setProblem("The checks could not run on this page."); }); }, 250);
     return () => { on = false; clearTimeout(t); };
     // What the other pages say counts too, but they do not change while this one is open.
   }, [page, engine, engine?.version, doc?.food, doc?.printer]);
@@ -661,7 +676,7 @@ export default function Draw({ id, onBack }: { id: string; onBack: () => void })
       <input ref={dieFile} type="file" hidden data-testid="die-file" accept=".pdf,.svg,.ai,application/pdf,image/svg+xml" onChange={(e) => { void addDie(e.target.files?.[0]); e.target.value = ""; }} />
       <input ref={fontFile} type="file" hidden data-testid="font-file" accept=".ttf,.otf,font/ttf,font/otf" onChange={(e) => { void addFont(e.target.files?.[0]); e.target.value = ""; }} />
       {exporting && checks && (
-        <DrawExport drawing={live.current!.drawing} check={() => checkAll(engine, doc)} pages={doc.pages.length} make={() => engine.export(doc.pages.map((p) => p ?? undefined), title)} picture={(dpi, clear) => pagePicture(engine, doc.at, page, dpi, clear)} handoff={async (by, whole, pdf, name) => (await import("../export/makeHandoff")).makeHandoff({ engine, doc, title, by, whole, pdf, name })} onClose={() => setExporting(false)}
+        <DrawExport drawing={live.current!.drawing} check={() => checkAll(engine, doc, loaded.others)} pages={doc.pages.length} make={() => engine.export(doc.pages.map((p) => p ?? undefined), title)} picture={(dpi, clear) => pagePicture(engine, doc.at, page, dpi, clear)} handoff={async (by, whole, pdf, name) => (await import("../export/makeHandoff")).makeHandoff({ engine, doc, title, by, whole, pdf, name })} onClose={() => setExporting(false)}
           onExported={(r) => { const l = live.current; if (l) { live.current = { ...l, drawing: { ...l.drawing, exports: [r, ...l.drawing.exports].slice(0, 50) } }; pending.current = true; void flush(); } }} />
       )}
     </div>

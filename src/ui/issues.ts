@@ -28,6 +28,7 @@ const TITLES: Record<string, string> = {
   "food.list": "Ingredient list",
   "food.nutrition": "Nutrition",
   "food.barcode": "No barcode",
+  "food.barcodeShared": "Barcode used twice",
 };
 export const issueTitle = (rule: string) => TITLES[rule] ?? rule;
 

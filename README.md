@@ -93,9 +93,11 @@ The rules are the ones labels use, run once for each language on the pack. On to
 | Registration colour inside the cut | Error |
 | One ink under several names; more inks than the printer allows | Warning |
 | The barcode does not scan, or differs from its digits or the product | Error |
+| The barcode number is also on another label or drawing on this device, and not for the same product | Warning |
 
 - **What could not be checked is listed too**, under "Not checked", and again in Export with what was: pictures, letters turned into shapes, texts nobody marked, fonts without a letter to measure. For shapes and pictures, type what they say.
 - **Each number says where it comes from**: the regulation, a standard, the printer or our default.
+- **One barcode, two products** is also checked on labels. Whether it is the same product goes by the one chosen from 4caster, or by its name when typed, so a copy whose words were changed still counts as the same. It is a warning, because the studio cannot tell which of the two is wrong. A drawing is compared by the numbers found when it was last open; those with none are counted under "Not checked".
 - **A drawing with errors cannot be exported for the printer.** A proof or a picture still can.
 - **Several pages** are taken as sides of one pack: what is not on this page may be on another, and the checks say so.
 
@@ -105,7 +107,7 @@ The rules are the ones labels use, run once for each language on the pack. On to
 | `run.ts` | Runs all checks, with the parts that need a browser: measuring letters and scanning the barcode |
 | `read.ts`, `words.ts`, `parse.ts` | Reading order; headings and nutrients in four languages; amounts, percentages and tables |
 | `suggest.ts`, `fromLabel.ts`, `TagFields.tsx`, `FoodPanel.tsx` | The three ways to mark a text: suggestions, from a label, by hand |
-| `emphasis.ts`, `compare.ts`, `inks.ts`, `space.ts`, `barcode.ts` | The checks in the table above |
+| `emphasis.ts`, `compare.ts`, `inks.ts`, `space.ts`, `barcode.ts`, `codes.ts`, `src/rules/sharedCode.ts` | The checks in the table above |
 | `measure.ts`, `decode.ts` | Heights of letters from their outlines; reading a barcode with ZXing, loaded only when there is one |
 | `place.ts` | The one place where points from the bottom left become millimetres from the top left |
 
@@ -188,7 +190,7 @@ Worth knowing:
 
 ### `@crasi/prepress`
 
-Comes from npm, at exactly `0.3.0-next.1`: it is a preview, and the next one may differ. After 0.3.0 is published, run `npm install --save-exact @crasi/prepress@0.3.0` and all the tests.
+Comes from npm, at exactly `0.3.0`. A new version can add checks, and with them new errors, so run all the tests after changing it.
 
 ## Known limits
 
@@ -196,7 +198,7 @@ Comes from npm, at exactly `0.3.0-next.1`: it is a preview, and the next one may
 - Percentages of ingredients named in the product name are checked by comparing words, so it can miss some and ask for others.
 - One label carries one language. A drawing can carry all four.
 - In a drawing, one line of text can only be one thing. If the ingredients and the storage text share a line, split them first.
-- A drawing does not know where a pack folds. Unless each page is one side, look yourself whether the name and the net quantity are seen together.
+- A drawing only knows where a pack folds once it has a die line with named panels. Without one, and unless each page is one side, look yourself whether the name and the net quantity are seen together.
 - Whether a space for the packing line is large enough is not checked, only that it is empty and, for a net quantity from the product, high enough for its figures.
 - Barcode contrast is estimated, and scanning one on screen is not the same as scanning the printed pack.
 - No PDF/X-4 yet: it needs the printer's ICC profile.

@@ -1,6 +1,7 @@
 import type { ArtboardHandle, Issue } from "@crasi/prepress";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cachedProducts, configured, fetchProduct } from "../data/fourcaster";
+import { otherPacks } from "../data/others";
 import { getLabel, saveLabel, savePreview } from "../data/store";
 import { labelTitle } from "../export/exportLabel";
 import { useFonts } from "../label/fonts";
@@ -12,6 +13,7 @@ import { isOutdated } from "../model/product";
 import { relayout } from "../model/template";
 import type { ExportRecord, LabelDoc, ProductSnapshot } from "../model/types";
 import { applyFix } from "../rules/fixes";
+import type { OtherPack } from "../rules/sharedCode";
 import { formatDay } from "../ui/dates";
 import { groupIssues } from "../ui/issues";
 import { Out } from "../ui/Out";
@@ -44,6 +46,8 @@ export function Editor({ id, onBack, onDraw }: { id: string; onBack: () => void;
   useKeyboard();
   const fonts = useFonts();
   const [doc, setDoc] = useState<LabelDoc | null>();
+  /** They do not change while this label is open. */
+  const [others, setOthers] = useState<OtherPack[]>();
   const [issues, setIssues] = useState<Issue[]>();
   const [selected, setSelected] = useState<string>();
   const [focus, setFocus] = useState<{ field: string; n: number }>();
@@ -58,7 +62,7 @@ export function Editor({ id, onBack, onDraw }: { id: string; onBack: () => void;
 
   useEffect(() => {
     let live = true;
-    void getLabel(id).then((d) => { if (live) { latest.current = d; setDoc(d ?? null); } }, () => live && setDoc(null));
+    void Promise.all([getLabel(id), otherPacks(id).catch(() => undefined)]).then(([d, o]) => { if (live) { latest.current = d; setOthers(o); setDoc(d ?? null); } }, () => live && setDoc(null));
     return () => { live = false; };
   }, [id]);
 
@@ -181,7 +185,7 @@ export function Editor({ id, onBack, onDraw }: { id: string; onBack: () => void;
         </div>
       )}
       <LabelCanvas widthMm={w + 2 * doc.size.bleed} heightMm={h + 2 * doc.size.bleed} onPick={pick}>
-        {fonts && <LabelArtboard ref={artboard} doc={doc} selected={selected} onIssues={onIssues} />}
+        {fonts && <LabelArtboard ref={artboard} doc={doc} selected={selected} onIssues={onIssues} others={others} />}
       </LabelCanvas>
       <div className="tabs" {...sheet.row}>
         <span className="grip" aria-hidden="true" />

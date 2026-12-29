@@ -6,7 +6,7 @@ import { STRINGS } from "../../src/model/strings";
 import { createLabel } from "../../src/model/template";
 import type { LabelDoc, Locale } from "../../src/model/types";
 import { rows } from "../fixtures";
-import { pack, THREE, type Draw } from "../pack";
+import { Draw, pack, THREE } from "../pack";
 import { ctx, drawn, exportPdf, field, mm, openPdf, setField, setup, spot, start, A } from "./drawing";
 import { CAPTURE } from "./servers";
 
@@ -205,4 +205,65 @@ it("reads what a person typed for letters that are only shapes", async () => {
   await page.getByLabel("What it says").fill("A se păstra la loc uscat");
   await checksTab(page);
   await page.getByText("Could not check: Storage").waitFor({ state: "detached" });
+});
+
+describe("one barcode on two products", () => {
+  const EAN = "5941234567899";
+  const warning = (page: Page) => page.locator(".issue").filter({ hasText: "Barcode used twice" });
+  /** A PDF with nothing but a barcode, opened and marked as one. */
+  async function openCode(page: Page, name: string) {
+    const d = await Draw.start();
+    d.ean(EAN, 60, 60);
+    const bytes = await d.engine.export([d.done]);
+    await page.setInputFiles("[data-testid=pdf-file]", { name: `${name}.pdf`, mimeType: "application/pdf", buffer: Buffer.from(bytes) });
+    await drawn(page);
+    await checksTab(page);
+    await page.getByRole("button", { name: "Set up food checks" }).click();
+    await page.getByRole("button", { name: "Yes: Barcode" }).click();
+    await page.getByRole("button", { name: "‹ Checks" }).click();
+    await page.locator(".coverage").getByText(EAN).waitFor();
+  }
+  const home = async (page: Page) => { await page.getByRole("button", { name: "All labels" }).click(); await page.locator(".label-open").first().waitFor(); };
+  const reopen = async (page: Page, title: string) => { await home(page); await page.locator(".label-open").filter({ hasText: title }).first().click(); };
+
+  it("is found on both drawings, and on a label", async () => {
+    const page = await start();
+    await openCode(page, "Pistachio");
+    expect(await warning(page).count()).toBe(0);
+    await home(page);
+    await openCode(page, "Gummies");
+    await warning(page).waitFor();
+    expect(await warning(page).innerText()).toContain(`${EAN} is also on the drawing “Pistachio”.`);
+    await shot(page, "shared-barcode");
+    // The first one was fine when it was open. It is not any more.
+    await reopen(page, "Pistachio");
+    await drawn(page);
+    await checksTab(page);
+    await warning(page).getByText("the drawing “Gummies”").waitFor();
+
+    await home(page);
+    const label = createLabel({ product: snapshotFrom(rows[0]!), trim: [120, 80], locale: "en", company: "Exemplu SRL, Strada Exemplu 1, București", id: "x" });
+    await page.setInputFiles("[data-testid=label-file]", { name: "a.label.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(label)) });
+    await warning(page).waitFor();
+    const text = await warning(page).innerText();
+    for (const t of ["“Pistachio”", "“Gummies”", "That is fine if it is the same product."]) expect(text).toContain(t);
+    // Something to look at, not something that stops the print file.
+    expect(await page.locator(".issue.error").count()).toBe(0);
+  });
+
+  it("says nothing about a label and the drawing made from it", async () => {
+    const page = await start();
+    const label = createLabel({ product: snapshotFrom(rows[0]!), trim: [120, 80], locale: "en", company: "Exemplu SRL, Strada Exemplu 1, București", id: "x" });
+    await page.setInputFiles("[data-testid=label-file]", { name: "a.label.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(label)) });
+    await page.waitForSelector(".allclear");
+    await page.getByRole("button", { name: "Export" }).click();
+    await page.getByRole("button", { name: "Edit it as a drawing" }).click();
+    await drawn(page);
+    await checksTab(page);
+    await page.getByText("What was checked").click();
+    await page.getByText("Barcode number against 1 other label or drawing on this device").waitFor();
+    expect(await warning(page).count()).toBe(0);
+    await reopen(page, "Hazelnut spread");
+    await page.waitForSelector(".allclear");
+  });
 });

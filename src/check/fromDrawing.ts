@@ -17,7 +17,8 @@ import { contentRules } from "../rules/content";
 import { issueMessage, issueTitle } from "../ui/issues";
 import { shapeChecks } from "../pack/checks";
 import { isUnnamed, largestFace, panelAt } from "../pack/model";
-import { codeNode, codesOn, digitsOf, sameCode, type Scan } from "./barcode";
+import { sameCode } from "../rules/sharedCode";
+import { codeNode, codesOn, digitsOf, type Scan } from "./barcode";
 import { languageDifferences, productDifferences, type OnPack, type PackText } from "./compare";
 import { emphasisIn } from "./emphasis";
 import { inkChecks, inksOf } from "./inks";
@@ -568,7 +569,7 @@ function barcodes(page: PageModel, engine: Engine, codes: Array<{ c: ReturnType<
     if (seen && digits && !sameCode(seen, digits)) checks.push({ id: `pack.digits/${c.key}`, level: "error", title: "Barcode and its digits differ", text: `The bars say ${seen}, but the digits printed with them are ${digits}.`, ids });
     const value = seen ?? digits;
     if (value && product?.ean && !sameCode(value, product.ean)) checks.push({ id: `pack.ean/${c.key}`, level: "error", title: "Barcode of another product", text: `The barcode is ${value}, but the product has ${product.ean}.`, ids });
-    if (value && !product?.ean) unread.push({ text: `Barcode number: ${value} was compared with nothing, because ${product ? "the product has no EAN" : "no product is chosen"}.`, ids });
+    if (value && !product?.ean) unread.push({ text: `Barcode number: ${value} was not compared with a product, because ${product ? "the product has no EAN" : "no product is chosen"}.`, ids });
   }
   if (codes.length) ran.push(`Barcode: size, clear space and contrast${read ? ", and scanned from the drawing" : ""}`);
 }

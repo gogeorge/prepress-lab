@@ -5,6 +5,7 @@ import { joinNames, STRINGS } from "../model/strings";
 import type { Block, LabelDoc, Nutrient, PanelDoc } from "../model/types";
 import { emphasise, type Segment } from "../rules/allergens";
 import { contentRules } from "../rules/content";
+import type { OtherPack } from "../rules/sharedCode";
 import { LABEL_FONT, X_HEIGHT } from "./fonts";
 
 /** Tight line spacing lets descenders hang below the last line; keep them inside the panel. */
@@ -75,11 +76,13 @@ interface Props {
   selected?: string | undefined;
   guides?: boolean;
   onIssues?: (issues: Issue[]) => void;
+  /** The other labels and drawings on this device, to compare the barcode with. */
+  others?: readonly OtherPack[] | undefined;
   ref?: Ref<ArtboardHandle>;
 }
 
-export function LabelArtboard({ doc, selected, guides = true, onIssues, ref }: Props) {
-  const rules = useMemo(() => [...defaultRules, ...contentRules(doc)], [doc]);
+export function LabelArtboard({ doc, selected, guides = true, onIssues, others, ref }: Props) {
+  const rules = useMemo(() => [...defaultRules, ...contentRules(doc, others)], [doc, others]);
   const min = minSizePt(doc.smallPack);
   const l = doc.locale;
   const s = STRINGS[l];

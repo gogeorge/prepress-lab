@@ -10,6 +10,7 @@ import { STRINGS } from "../model/strings";
 import type { Allergen, FieldKey, LabelDoc, Nutrition } from "../model/types";
 import { ASPARTAME, className, CLASS_WORDS, hasOneFunction, E_NUMBERS, POLYOL_CODES, POLYOL_NAMES, SWEETENER_NAMES } from "./additives";
 import { findAllergens, hasMarks, stripMarks } from "./allergens";
+import { sharedCodes, type OtherPack } from "./sharedCode";
 
 /** Lower case without accents. Not length-preserving. */
 export const normalise = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -275,6 +276,12 @@ export const nutrition: Check = (doc) => {
 
 export const barcodePresent: Check = (doc) => (resolve(doc, "ean").value ? [] : [{ level: "warn", node: "ean", message: "There is no barcode, because the product has no EAN." }]);
 
+/** `others`: the other labels and drawings on this device. */
+export const barcodeShared = (others: readonly OtherPack[]): Check => (doc) => {
+  const ean = resolve(doc, "ean").value;
+  return ean ? sharedCodes([ean], doc.product, others).map(({ text }) => ({ level: "warn", node: "ean", message: text })) : [];
+};
+
 const CHECKS: Array<{ id: string; description: string; check: Check }> = [
   { id: "food.required", description: "Mandatory food information is present (EU 1169/2011, Art. 9).", check: required },
   { id: "food.nameSource", description: "The printed name is written for the pack.", check: nameSource },
@@ -290,10 +297,10 @@ const CHECKS: Array<{ id: string; description: string; check: Check }> = [
 /** Where a field's issues are shown when its own block is not on the label. */
 export const BLOCK_OF: Partial<Record<FieldKey, string>> = { ean: "barcode", allergens: "ingredients", mayContain: "ingredients" };
 
-export function contentRules(label: LabelDoc): PreflightRule[] {
+export function contentRules(label: LabelDoc, others: readonly OtherPack[] = []): PreflightRule[] {
   // Mark a place on the label once per level; stacked highlights hide the text.
   const marked = new WeakMap<PreflightDocument, Set<string>>();
-  return CHECKS.map(({ id, description, check }) => ({
+  return [...CHECKS, { id: "food.barcodeShared", description: "The barcode number is not on another product.", check: barcodeShared(others) }].map(({ id, description, check }) => ({
     id,
     description,
     check: (doc: PreflightDocument) => {

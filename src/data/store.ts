@@ -1,6 +1,7 @@
 import type { PageModel } from "../draw/model";
 import type { Printer } from "../model/printer";
 import type { FoodInfo, LabelDoc, ProductSnapshot } from "../model/types";
+import type { Who } from "../rules/sharedCode";
 
 /** Labels, products and settings kept on this device, in IndexedDB. */
 const DB = "prepress-studio";
@@ -75,6 +76,10 @@ export interface Drawing {
   /** Finished size of the first page. */
   sizeMm: [number, number];
   exports: Array<{ at: string; by: string; file: string }>;
+  /** The barcode numbers found on each page the last time it was checked, so other packs can be compared without opening this one. */
+  codes?: Array<string[] | null>;
+  /** The product chosen for it, for the same reason. */
+  product?: Who;
 }
 /** One entry per page of the file; null until it was opened. */
 export interface DrawingPages { pages: Array<PageModel | null>; at: number; food?: FoodInfo; /** Who prints it, with what they asked for at the time. */ printer?: Printer }

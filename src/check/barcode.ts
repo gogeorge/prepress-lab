@@ -93,4 +93,3 @@ export function codeNode(page: PageModel, engine: Engine, code: Code, scan: Scan
     },
   };
 }
-export const sameCode = (a: string, b: string) => a.replace(/\D/g, "").padStart(13, "0") === b.replace(/\D/g, "").padStart(13, "0");

@@ -4,7 +4,9 @@ import { checkPage, printRan } from "../draw/edits";
 import type { Engine } from "../draw/engine";
 import { bounds, grow, mapBox, overlaps, PT_PER_MM, viewMatrix, type Obj, type PageModel, type TextObj } from "../draw/model";
 import { pixels } from "../draw/raster";
+import type { OtherPack } from "../rules/sharedCode";
 import { codesOn, type Code, type Scan } from "./barcode";
+import { compareCodes, type Checked } from "./codes";
 import { checkPack, type PackResult } from "./fromDrawing";
 import { measureFonts } from "./measure";
 
@@ -31,7 +33,7 @@ async function scan(engine: Engine, index: number, page: PageModel, code: Code):
   return result;
 }
 
-export async function checkDrawing(engine: Engine, d: DrawingPages, at = d.at): Promise<PackResult> {
+export async function checkDrawing(engine: Engine, d: DrawingPages, others: readonly OtherPack[] | undefined, at = d.at): Promise<Checked> {
   const page = d.pages[at]!;
   const texts = page.objects.filter((o): o is TextObj => o.kind === "text" && !o.hidden && !!o.tag && !o.tag.coded);
   const failed = (e: unknown) => { console.error(e); return undefined; };
@@ -40,16 +42,17 @@ export async function checkDrawing(engine: Engine, d: DrawingPages, at = d.at): 
   for (const c of codesOn(page)) { const s = await scan(engine, at, page, c).catch(failed); if (s) scans.set(c.key, s); }
   const pack = checkPack({ pages: d.pages, at, engine, food: d.food, printer: d.printer, sizes, scans });
   const order = { error: 0, warn: 1, info: 2 };
-  return { ...pack, ran: [...printRan(d.printer), ...pack.ran], checks: [...checkPage(page, engine, d.printer), ...pack.checks].sort((a, b) => order[a.level] - order[b.level]) };
+  const shared = compareCodes(page, scans, d.food?.product, others);
+  return { codes: shared.codes, unread: [...pack.unread, ...shared.unread], ran: [...printRan(d.printer), ...pack.ran, ...shared.ran], checks: [...checkPage(page, engine, d.printer), ...pack.checks, ...shared.checks].sort((a, b) => order[a.level] - order[b.level]) };
 }
 
 export interface Whole extends PackResult { /** Page numbers, from 1, that have errors. */ errorsOn: number[] }
 /** Every page, for the export. Pages that were never opened are read just for this. */
-export async function checkAll(engine: Engine, d: DrawingPages): Promise<Whole> {
+export async function checkAll(engine: Engine, d: DrawingPages, others: readonly OtherPack[] | undefined): Promise<Whole> {
   const all: DrawingPages = { ...d, pages: d.pages.map((p, i) => p ?? engine.readPage(i)) };
   const out: Whole = { checks: [], ran: [], unread: [], errorsOn: [] };
   for (let i = 0; i < all.pages.length; i++) {
-    const r = await checkDrawing(engine, all, i);
+    const r = await checkDrawing(engine, all, others, i);
     const on = all.pages.length > 1 ? `Page ${i + 1}. ` : "";
     if (r.checks.some((c) => c.level === "error")) out.errorsOn.push(i + 1);
     out.checks.push(...r.checks.map((c) => ({ ...c, id: `${i}/${c.id}`, text: on + c.text })));
