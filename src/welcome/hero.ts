@@ -1,216 +1,139 @@
-/** The headline is printed in three inks, with a typo that gets caught, over a pile of stickers to throw around. */
-import { barcode, cookie } from "./art";
-import { calm, clamp, loop, onCalm, wait } from "./motion";
+/** The name as a printer's drawing: on a die line, with guides, crop marks and sizes taken from the letters themselves. */
+import { calm, loop, onCalm } from "./motion";
 
-const LINES = ["No", "regrets."];
-/** Which way each plate slips. Where all three meet, the ink is black. */
-const PLATES = [["c", -1, -0.35], ["m", 0.85, -0.55], ["y", 0.15, 1]] as const;
+const MM = 25.4 / 96;
+const mm = (px: number) => `${(px * MM).toFixed(1)} mm`;
+const n = (v: number) => v.toFixed(1);
+/** Letters with a bowl that a circle fits. */
+const ROUND = "epab";
 
-const star = (n: number, a: number, b: number) => Array.from({ length: n * 2 }, (_, i) => { const r = i % 2 ? b : a; const t = (i * Math.PI) / n; return `${(50 + r * Math.sin(t)).toFixed(1)},${(50 - r * Math.cos(t)).toFixed(1)}`; }).join(" ");
-const svg = (body: string) => `<svg viewBox="0 0 100 100">${body}</svg>`;
-const words = (lines: string[], size: number, fill: string, top = 50) => lines.map((l, i) => `<text x="50" y="${top + (i - (lines.length - 1) / 2) * size * 1.02 + size * 0.35}" font-size="${size}" fill="${fill}" text-anchor="middle">${l}</text>`).join("");
-/** [radius, drawing] */
-const STICKERS: Array<[number, string]> = [
-  [84, cookie({ face: true })],
-  [78, svg(`<polygon points="${star(14, 50, 41)}" fill="#e6f53d"/>${words(["No", "issues"], 21, "#2a2a27")}`)],
-  [62, svg(`<circle cx="50" cy="50" r="49" fill="#3b3bff"/>${words(["℮"], 76, "#ffd3ee", 49)}`)],
-  [70, svg(`<circle cx="50" cy="50" r="49" fill="#ff9ed2"/>${words(["contains", "nuts"], 20, "#7a0036")}`)],
-  [66, `<span class="st-code">${barcode()}</span>`],
-  [58, svg(`<circle cx="50" cy="50" r="49" fill="#f7f7f4"/><g fill="none" stroke="#2a2a27" stroke-width="3"><circle cx="50" cy="50" r="24"/><path d="M50 10v80M10 50h80"/></g><path d="M50 26a24 24 0 0 1 24 24H50zM50 74a24 24 0 0 1-24-24h24z" fill="#2a2a27"/>`)],
-  [72, svg(`<circle cx="50" cy="50" r="49" fill="#f7f7f4"/><g style="mix-blend-mode:multiply"><circle cx="50" cy="37" r="22" fill="#00aeef"/></g><circle cx="38" cy="58" r="22" fill="#ec008c" style="mix-blend-mode:multiply"/><circle cx="62" cy="58" r="22" fill="#fff200" style="mix-blend-mode:multiply"/>`)],
-  [76, svg(`<polygon points="${star(9, 50, 44)}" fill="#ff5c35"/>${words(["best", "before:", "see lid"], 16, "#fff6e6")}`)],
-  [54, svg(`<circle cx="50" cy="50" r="49" fill="#2a2a27"/>${words(["1.2", "mm"], 25, "#e6f53d")}`)],
-];
-
-interface Body { el: HTMLElement; x: number; y: number; r: number; vx: number; vy: number; a: number; va: number; held?: { id: number; x: number; y: number } }
+interface Letter { c: string; x: number; from: number; to: number }
+interface Row { letters: Letter[]; base: number }
 
 export function hero(): void {
   const root = document.getElementById("hero")!;
   const h1 = document.getElementById("shout")!;
-  const box = document.getElementById("stickers")!;
-  const letters = (hide: boolean) => LINES.map((l, y) => `<span class="line">${[...l].map((c, x) => (y === 1 && x === 1 ? `<span class="ch slot"><span class="good">e</span><span class="typo">a</span></span>` : `<span class="ch">${c}</span>`)).join("")}</span>`).join(hide ? "" : " ");
-  h1.innerHTML = `<span class="sr">No regrets.</span><span class="plates" aria-hidden="true">${PLATES.map(([p]) => `<span class="plate ${p}">${letters(true)}</span>`).join("")}</span><svg class="ring" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M58 6C30 2 6 22 6 50s22 45 48 44 42-24 40-50S74 8 40 10"/></svg>`;
-  const plates = [...h1.querySelectorAll<HTMLElement>(".plate")].map((p) => [...p.querySelectorAll<HTMLElement>(".ch")]);
-  const slots = [...h1.querySelectorAll<HTMLElement>(".slot")];
-  const ring = h1.querySelector<SVGElement>(".ring")!;
+  const name = h1.textContent!.trim();
+  h1.innerHTML = `<span class="sr">${name}</span><span aria-hidden="true">${name.split(" ").map((w) => `<span class="line">${[...w].map((c) => `<span class="ch">${c}</span>`).join("")}</span>`).join(" ")}</span>`;
+  const words = [...h1.querySelectorAll<HTMLElement>(".line")];
+  const plan = document.createElement("div");
+  plan.className = "plan fresh";
+  plan.setAttribute("aria-hidden", "true");
+  plan.innerHTML = `<svg class="plan-board"></svg><svg class="plan-lines"></svg><svg class="plan-cross"><path/><text></text></svg>`;
+  root.append(plan);
+  const board = plan.querySelector<SVGElement>(".plan-board")!;
+  const lines = plan.querySelector<SVGElement>(".plan-lines")!;
+  const cross = plan.querySelector<SVGElement>(".plan-cross")!;
+  const pen = document.createElement("canvas").getContext("2d")!;
 
-  /* The letters: each has a spring that pushes its three plates apart. */
-  const n = plates[0]!.length;
-  const slip = Array.from({ length: n }, () => ({ s: 0, v: 0 }));
-  let mids: Array<[number, number]> = [];
-  let em = 100;
-  const measure = () => {
-    em = parseFloat(getComputedStyle(h1).fontSize);
+  const draw = () => {
     const o = root.getBoundingClientRect();
-    mids = plates[0]!.map((c) => { const b = c.getBoundingClientRect(); return [b.x - o.x + b.width / 2, b.y - o.y + b.height / 2]; });
+    const em = parseFloat(getComputedStyle(h1).fontSize);
+    pen.font = `700 ${em}px Manrope`;
+    const cap = pen.measureText("P").actualBoundingBoxAscent;
+    const ex = pen.measureText("x").actualBoundingBoxAscent;
+    const tail = pen.measureText("p").actualBoundingBoxDescent;
+    const rows: Row[] = [];
+    for (const w of words) {
+      const mark = document.createElement("i");
+      mark.className = "base";
+      w.append(mark);
+      const base = mark.getBoundingClientRect().bottom - o.y;
+      mark.remove();
+      const letters = [...w.children].map((el): Letter => { const c = el.textContent!; const x = el.getBoundingClientRect().x - o.x; const m = pen.measureText(c); return { c, x, from: x - m.actualBoundingBoxLeft, to: x + m.actualBoundingBoxRight }; });
+      rows.push({ letters, base });
+    }
+    const [one, two] = rows as [Row, Row];
+    const joined = Math.abs(one.base - two.base) < 2;
+    const small = o.width < 700;
+    const pad = em * 0.12;
+    const under = em * 0.09;
+    const flap = em * 0.34;
+    const glue = em * 0.2;
+    const edge = (r: Row) => ({ l: r.letters[0]!.from - pad, r: r.letters.at(-1)!.to + pad, t: r.base - cap - pad, b: r.base + under });
+    const a = edge(one);
+    const b = edge(two);
+    const s = em * 0.05;
+    const c = em * 0.09;
+    // Flaps narrow a little, so they slip in when the pack is closed.
+    const top = (l: number, r: number, y: number) => `L${n(l + s)} ${n(y - flap + c)}Q${n(l + s)} ${n(y - flap)} ${n(l + s + c)} ${n(y - flap)}L${n(r - s - c)} ${n(y - flap)}Q${n(r - s)} ${n(y - flap)} ${n(r - s)} ${n(y - flap + c)}L${n(r)} ${n(y)}`;
+    const side = (r: number, t: number, y: number) => `L${n(r + glue)} ${n(t + glue * 0.6)}L${n(r + glue)} ${n(y - glue * 0.6)}L${n(r)} ${n(y)}`;
+    const cuts: string[] = [];
+    const folds: string[] = [];
+    if (joined) {
+      const m = (one.letters.at(-1)!.to + two.letters[0]!.from) / 2;
+      cuts.push(`M${n(a.l)} ${n(a.t)}${top(a.l, m, a.t)}L${n(b.r)} ${n(a.t)}${side(b.r, a.t, a.b)}L${n(b.r - s)} ${n(a.b + flap - c)}Q${n(b.r - s)} ${n(a.b + flap)} ${n(b.r - s - c)} ${n(a.b + flap)}L${n(m + s + c)} ${n(a.b + flap)}Q${n(m + s)} ${n(a.b + flap)} ${n(m + s)} ${n(a.b + flap - c)}L${n(m)} ${n(a.b)}L${n(a.l)} ${n(a.b)}Z`);
+      folds.push(`M${n(a.l)} ${n(a.t)}H${n(m)}V${n(a.b)}H${n(b.r)}V${n(a.t)}`);
+    } else {
+      cuts.push(`M${n(a.l)} ${n(a.t)}${top(a.l, a.r, a.t)}L${n(a.r)} ${n(a.b)}L${n(a.l)} ${n(a.b)}Z`, `M${n(b.l)} ${n(b.t)}L${n(b.r)} ${n(b.t)}${side(b.r, b.t, b.b)}L${n(b.l)} ${n(b.b)}Z`);
+      folds.push(`M${n(a.l)} ${n(a.t)}H${n(a.r)}`, `M${n(b.r)} ${n(b.t)}V${n(b.b)}`);
+    }
+    const box = { l: a.l, r: (joined ? b.r + glue : Math.max(a.r, b.r + glue)), t: a.t - flap, b: joined ? a.b + flap : b.b };
+
+    // Crop marks stand clear of the corners, so none of them is left on the finished piece.
+    const gap = small ? 5 : 9;
+    const len = small ? 12 : 26;
+    const crops = [[box.l, box.t, -1, -1], [box.r, box.t, 1, -1], [box.l, box.b, -1, 1], [box.r, box.b, 1, 1]].map(([x, y, h, v]) => `M${n(x! + h! * gap)} ${n(y!)}h${h! * len}M${n(x!)} ${n(y! + v! * gap)}v${v! * len}`).join("");
+    const guides = (joined ? [one] : rows).flatMap((r) => [["cap height", r.base - cap], ["x-height", r.base - ex], ["baseline", r.base]] as Array<[string, number]>);
+    const build = rows.flatMap((r) => r.letters.map((l) => `M${n(l.from)} ${n(r.base - cap - pad)}V${n(r.base + under)}M${n(l.to)} ${n(r.base - cap - pad)}V${n(r.base + under)}`)).join("");
+    const bowls = rows.flatMap((r) => r.letters.filter((l) => ROUND.includes(l.c)).map((l) => `<ellipse cx="${n((l.from + l.to) / 2)}" cy="${n(r.base - ex / 2)}" rx="${n((l.to - l.from) / 2)}" ry="${n(ex / 2)}"/>`)).join("");
+    const off = rows.flatMap((r) => r.letters.filter((l) => l.c === "p").map((l) => `<text x="${n(l.x)}" y="${n(r.base)}">p</text>`)).join("");
+    const last = one.letters.filter((l) => l.c === "p").at(-1)!;
+    const up = box.t - (small ? 16 : 24);
+    const far = box.r + 22;
+    const size = `<path d="M${n(box.l)} ${n(up)}H${n(box.r)}M${n(box.l)} ${n(up - 5)}v10M${n(box.r)} ${n(up - 5)}v10${small ? "" : `M${n(far)} ${n(a.t)}V${n(a.b)}M${n(far - 5)} ${n(a.t)}h10M${n(far - 5)} ${n(a.b)}h10`}"/>`;
+    // The board is under the ink; everything that is only drawn goes over it.
+    board.innerHTML = `<defs><pattern id="mm" width="37.8" height="37.8" patternUnits="userSpaceOnUse"><path d="M37.8 0H0V37.8"/></pattern></defs>
+      <rect class="p-grid" width="100%" height="100%" fill="url(#mm)"/>
+      ${cuts.map((d) => `<path class="p-board" d="${d}"/>`).join("")}`;
+    lines.innerHTML = `<defs>
+        <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V6"/></pattern>
+        <clipPath id="offcut"><rect x="0" y="${n(a.b)}" width="${n(o.width)}" height="${n(tail + 4)}"/></clipPath>
+      </defs>
+      <g class="p-guides">${guides.map(([, y]) => `<path pathLength="1" d="M0 ${n(y)}H${n(o.width)}"/>`).join("")}</g>
+      <g class="p-build"><path d="${build}"/>${bowls}</g>
+      ${folds.map((d) => `<path class="p-fold" d="${d}"/>`).join("")}
+      ${cuts.map((d) => `<path class="p-cut" pathLength="1" d="${d}"/>`).join("")}
+      <g class="p-off"><g clip-path="url(#offcut)" style="font-size:${n(em)}px">${off}</g>${small ? "" : `<text class="p-note" x="${n(last.from + em * 0.18)}" y="${n(a.b + em * 0.13)}">offcut</text>`}</g>
+      <path class="p-crop" d="${crops}"/>
+      <g class="p-size">${size}<text x="${n((box.l + box.r) / 2)}" y="${n(up - 8)}" text-anchor="middle">${mm(box.r - box.l)}</text>
+        ${small ? "" : `<text transform="translate(${n(far + 16)} ${n((a.t + a.b) / 2)}) rotate(-90)" text-anchor="middle">${mm(a.b - a.t)}</text>${guides.map(([what, y]) => `<text x="${n(o.width - 14)}" y="${n(y - 6)}" text-anchor="end">${what}</text>`).join("")}`}</g>`;
+    // The ink stops at the knife; what hangs over is drawn as the offcut.
+    words.forEach((w, i) => { const at = i ? b.b : a.b; w.style.clipPath = `inset(-1em -1em ${n(w.getBoundingClientRect().bottom - o.y - at)}px -1em)`; });
   };
-  const mouse = { x: -9999, y: -9999, v: 0 };
-  const wake = loop(h1, (dt) => {
-    let moving = false;
-    mouse.v *= Math.exp(-dt * 5);
-    slip.forEach((l, i) => {
-      const [mx, my] = mids[i] ?? [0, 0];
-      const near = Math.exp(-(((mx - mouse.x) ** 2 + (my - mouse.y) ** 2) / (em * 0.62) ** 2));
-      const want = calm() ? 0 : near * (0.3 + clamp(mouse.v / 900) * 0.9);
-      l.v += ((want - l.s) * 260 - l.v * 11) * dt;
-      l.s += l.v * dt;
-      if (Math.abs(l.v) > 0.002 || Math.abs(want - l.s) > 0.002) moving = true;
-      PLATES.forEach(([, dx, dy], p) => { const d = l.s * em * 0.13; plates[p]![i]!.style.transform = `translate(${(dx * d).toFixed(2)}px,${(dy * d).toFixed(2)}px)`; });
-    });
-    return moving;
+
+  /* Where the pointer is, in millimetres, trailing it a little. */
+  const mouse = { x: 0, y: 0, on: false };
+  const at = { x: 0, y: 0 };
+  const wake = loop(root, (dt) => {
+    const k = calm() ? 1 : Math.min(1, dt * 7);
+    at.x += (mouse.x - at.x) * k;
+    at.y += (mouse.y - at.y) * k;
+    cross.querySelector("path")!.setAttribute("d", `M${n(at.x)} 0V${root.clientHeight}M0 ${n(at.y)}H${root.clientWidth}`);
+    const say = cross.querySelector("text")!;
+    const left = at.x > root.clientWidth - 150;
+    say.setAttribute("x", n(at.x + (left ? -10 : 10)));
+    say.setAttribute("y", n(at.y - 10));
+    say.setAttribute("text-anchor", left ? "end" : "start");
+    say.textContent = `${(at.x * MM).toFixed(1)}, ${mm(at.y)}`;
+    return Math.abs(mouse.x - at.x) + Math.abs(mouse.y - at.y) > 0.1;
   });
   root.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "mouse") return;
     const o = root.getBoundingClientRect();
     mouse.x = e.clientX - o.x;
     mouse.y = e.clientY - o.y;
-    mouse.v = Math.min(1400, mouse.v + Math.hypot(e.movementX, e.movementY) * 14);
+    if (!mouse.on) { mouse.on = true; Object.assign(at, { x: mouse.x, y: mouse.y }); cross.classList.add("on"); }
     wake();
   });
-  root.addEventListener("pointerleave", () => { mouse.x = mouse.y = -9999; wake(); });
-  h1.addEventListener("pointerdown", () => { if (!calm()) for (const l of slip) l.v += 9 + Math.random() * 9; wake(); });
+  root.addEventListener("pointerleave", () => { mouse.on = false; cross.classList.remove("on"); });
 
-  /* The stickers: round bodies with weight, spin and a floor. */
-  const bodies: Body[] = [];
-  let W = 0;
-  let H = 0;
-  const size = () => { W = root.clientWidth; H = root.clientHeight; };
-  const scale = () => clamp(innerWidth / 1350, 0.54, 1.05);
-  const add = (r: number, html: string, x: number, y: number, cls = ""): Body => {
-    const el = document.createElement("div");
-    el.className = `st ${cls}`;
-    el.innerHTML = html;
-    el.style.width = el.style.height = `${r * 2}px`;
-    box.append(el);
-    const b: Body = { el, x, y, r, vx: 0, vy: 0, a: Math.random() * 50 - 25, va: 0 };
-    bodies.push(b);
-    grab(b);
-    return b;
-  };
-  const show = (b: Body) => { b.el.style.transform = `translate(${(b.x - b.r).toFixed(1)}px,${(b.y - b.r).toFixed(1)}px) rotate(${b.a.toFixed(1)}deg)`; };
-  const DEG = 180 / Math.PI;
-  const tick = (dt: number): boolean => {
-    let moving = false;
-    for (const b of bodies) {
-      if (b.held) {
-        // Held things are pulled, not placed, so they still push the others.
-        b.vx = clamp((b.held.x - b.x) * 22, -3200, 3200);
-        b.vy = clamp((b.held.y - b.y) * 22, -3200, 3200);
-        moving = true;
-      } else b.vy += 2300 * dt;
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      b.a += b.va * dt;
-      b.va *= 1 - 0.5 * dt;
-      if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx) * 0.45; }
-      if (b.x > W - b.r) { b.x = W - b.r; b.vx = -Math.abs(b.vx) * 0.45; }
-      if (b.y > H - b.r) {
-        b.y = H - b.r;
-        b.vy = b.vy > 90 ? -b.vy * 0.42 : 0;
-        const roll = (b.vx / b.r) * DEG;
-        b.va += (roll - b.va) * Math.min(1, 9 * dt);
-        b.vx *= 1 - 1.7 * dt;
-      }
-    }
-    for (let i = 0; i < bodies.length; i++) for (let j = i + 1; j < bodies.length; j++) {
-      const a = bodies[i]!;
-      const b = bodies[j]!;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const d = Math.hypot(dx, dy) || 1;
-      const over = a.r + b.r - d;
-      if (over <= 0) continue;
-      const nx = dx / d;
-      const ny = dy / d;
-      const wa = a.held ? 0 : b.r / (a.r + b.r);
-      const wb = b.held ? 0 : a.r / (a.r + b.r);
-      a.x -= nx * over * wa * 0.8;
-      a.y -= ny * over * wa * 0.8;
-      b.x += nx * over * wb * 0.8;
-      b.y += ny * over * wb * 0.8;
-      const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-      if (rel < 0) {
-        const k = -rel * (rel < -120 ? 1.35 : 1);
-        a.vx -= nx * k * wa; a.vy -= ny * k * wa;
-        b.vx += nx * k * wb; b.vy += ny * k * wb;
-        const side = (b.vx - a.vx) * -ny + (b.vy - a.vy) * nx;
-        a.va += side * 0.05; b.va += side * 0.05;
-      }
-    }
-    for (const b of bodies) if (Math.abs(b.vx) + Math.abs(b.va) > 5 || Math.abs(b.vy) > 60 || b.y < 0) moving = true;
-    return moving;
-  };
-  let quiet = 0;
-  const roll = loop(root, (dt) => {
-    const moving = [0, 1, 2].map(() => tick(dt / 3)).some(Boolean);
-    bodies.forEach(show);
-    quiet = moving ? 0 : quiet + 1;
-    return quiet < 20;
+  void document.fonts.load("700 20px Manrope", name).catch(() => undefined).then(() => {
+    draw();
+    // Only the first drawing is drawn stroke by stroke.
+    let w = root.clientWidth;
+    let h = root.clientHeight;
+    new ResizeObserver(() => { if (w === root.clientWidth && h === root.clientHeight) return; w = root.clientWidth; h = root.clientHeight; plan.classList.remove("fresh"); draw(); }).observe(root);
   });
-  const nudge = () => { quiet = 0; roll(); };
-  /** Straight to where everything ends up, for those who do not want to see it fall. */
-  const settle = () => { for (let i = 0; i < 1500; i++) tick(1 / 120); for (const b of bodies) { b.vx = b.vy = b.va = 0; show(b); } };
-
-  const grab = (b: Body) => {
-    const at = (e: PointerEvent) => { const o = root.getBoundingClientRect(); return { x: e.clientX - o.x, y: e.clientY - o.y }; };
-    let off = { x: 0, y: 0 };
-    b.el.addEventListener("pointerdown", (e) => {
-      const p = at(e);
-      off = { x: b.x - p.x, y: b.y - p.y };
-      b.held = { id: e.pointerId, x: b.x, y: b.y };
-      b.el.classList.add("held");
-      box.append(b.el);
-      b.el.setPointerCapture(e.pointerId);
-      nudge();
-    });
-    b.el.addEventListener("pointermove", (e) => { if (b.held?.id !== e.pointerId) return; const p = at(e); b.held.x = p.x + off.x; b.held.y = p.y + off.y; b.va += e.movementX * 1.5; });
-    const drop = (e: PointerEvent) => { if (b.held?.id !== e.pointerId) return; delete b.held; b.el.classList.remove("held"); nudge(); };
-    b.el.addEventListener("pointerup", drop);
-    b.el.addEventListener("pointercancel", drop);
-  };
-
-  /* The letter that should not be there comes off and joins the pile. */
-  const dropTypo = () => {
-    const o = root.getBoundingClientRect();
-    const s = slots[0]!.getBoundingClientRect();
-    for (const c of slots) c.classList.add("fixed");
-    const b = add(em * 0.3, "<b>a</b>", s.x - o.x + s.width / 2, s.y - o.y + s.height * 0.56, "st-a");
-    b.el.style.fontSize = `${em}px`;
-    b.a = 0;
-    b.vx = 150; b.vy = -760; b.va = 210;
-    nudge();
-  };
-
-  const play = async () => {
-    size();
-    measure();
-    const k = scale();
-    STICKERS.forEach(([r, html], i) => add(r * k, html, W * (0.1 + (0.8 * ((i * 5) % STICKERS.length)) / (STICKERS.length - 1)), calm() ? H - r * k * (1 + (i % 3) * 2) : -r - i * 210));
-    if (calm()) { h1.classList.add("in", "now"); dropTypo(); settle(); return; }
-    nudge();
-    h1.classList.add("in");
-    await wait(1500);
-    measure();
-    const o = h1.getBoundingClientRect();
-    const s = slots[0]!.getBoundingClientRect();
-    Object.assign(ring.style, { left: `${s.x - o.x - s.width * 0.22}px`, top: `${s.y - o.y + s.height * 0.22}px`, width: `${s.width * 1.44}px`, height: `${s.height * 0.72}px` });
-    ring.classList.add("on");
-    await wait(850);
-    dropTypo();
-    for (const l of slip) l.v += 5;
-    wake();
-    await wait(300);
-    ring.classList.add("off");
-  };
-  void document.fonts.load('700 20px Manrope', "No regrets").catch(() => undefined).then(play);
-
-  let lastY = scrollY;
-  addEventListener("scroll", () => {
-    const d = scrollY - lastY;
-    lastY = scrollY;
-    if (calm() || scrollY > H || Math.abs(d) < 4) return;
-    for (const b of bodies) if (!b.held && b.y > H - b.r * 1.6) { b.vy -= Math.min(420, Math.abs(d) * 9) * (0.4 + Math.random() * 0.6); b.va += (Math.random() - 0.5) * 160; }
-    nudge();
-  }, { passive: true });
-  addEventListener("resize", () => { size(); measure(); if (calm()) settle(); else nudge(); });
-  onCalm(() => { if (calm()) settle(); wake(); });
+  onCalm(() => plan.classList.remove("fresh"));
 }

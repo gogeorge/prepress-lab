@@ -53,45 +53,45 @@ a { color: inherit; }
 @keyframes hop { from { transform: translateY(4px) scale(1.15, 0.85); } to { transform: translateY(-5px); } }
 @media (max-width: 560px) { .brand span { display: none; } .brand { width: 44px; padding: 0; justify-content: center; } }
 
-/* The headline. Three plates multiply into black where they meet. */
-.hero { --em: min(26.6vw, 40svh); position: relative; min-height: 100svh; padding: calc(92px + env(safe-area-inset-top, 0px)) var(--side) 24vh; overflow: hidden; display: grid; align-content: start; }
-.shout { position: relative; font-weight: 700; font-size: var(--em); line-height: 0.84; letter-spacing: -0.065em; margin-left: -0.04em; user-select: none; -webkit-user-select: none; cursor: default; }
-.plates { position: relative; display: block; isolation: auto; }
-.plate { display: block; mix-blend-mode: multiply; opacity: 0; }
-.plate + .plate { position: absolute; inset: 0; }
-.plate.c { color: var(--cyan); transform: translate(-26vw, -4vh); }
-.plate.m { color: var(--magenta); transform: translate(26vw, -7vh); }
-.plate.y { color: var(--yellow); transform: translate(3vw, 34vh); }
-.line { display: block; white-space: nowrap; }
-.ch { display: inline-block; }
-.shout.in .plate { opacity: 1; transform: none; transition: transform 1.15s var(--spring), opacity 0.2s; }
-.shout.in .plate.m { transition-delay: 0.17s; }
-.shout.in .plate.y { transition-delay: 0.34s; }
-.shout.now .plate { transition: none; }
-.slot { position: relative; }
-.typo { position: absolute; left: 0; top: 0; }
-.slot .good { display: inline-block; transform: scale(0); transform-origin: 50% 80%; }
-.slot.fixed .good { transform: none; transition: transform 0.9s 0.08s var(--spring); }
-.slot.fixed .typo { visibility: hidden; }
-.shout.now .good { transition: none !important; }
-.ring { position: absolute; overflow: visible; fill: none; stroke: #e5252a; stroke-linecap: round; pointer-events: none; }
-.ring path, .mark path { stroke-width: 6px; vector-effect: non-scaling-stroke; stroke-dasharray: 1; stroke-dashoffset: 1; }
-/* Dashes ignore pathLength when the stroke does not scale, so these are drawn with a mask of their own length. */
-.ring path { vector-effect: none; stroke-width: 5; }
-.ring.on path { stroke-dashoffset: 0; transition: stroke-dashoffset 0.5s cubic-bezier(0.6, 0, 0.2, 1); }
-.ring:not(.on) { visibility: hidden; }
-.ring.off { opacity: 0; transform: scale(1.35); transition: opacity 0.25s, transform 0.3s; }
-.hero-copy { position: relative; z-index: 3; display: grid; gap: 22px; font-size: clamp(1.1rem, 1.5vw, 1.35rem); line-height: 1.4; margin-top: 30px; }
-@media (min-width: 900px) { .hero-copy { position: absolute; left: calc(var(--side) + var(--em) * 1.42); right: var(--side); top: calc(92px + min(2.6vw, 5svh)); margin: 0; max-width: 560px; } }
-.stickers { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
-.st { position: absolute; left: 0; top: 0; border-radius: 50%; pointer-events: auto; touch-action: none; cursor: grab; will-change: transform; user-select: none; -webkit-user-select: none; }
-.st > svg { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 0 #fff) drop-shadow(0 3px 5px rgb(42 42 39 / 0.22)); }
-.st text { font-family: Manrope, sans-serif; font-weight: 700; letter-spacing: -0.05em; }
-.st.held { cursor: grabbing; }
-.st-code { position: absolute; inset: 9%; display: grid; place-items: center; padding: 9%; border-radius: 22%; background: #fff; box-shadow: 0 3px 8px rgb(42 42 39 / 0.2); }
-.st-code svg { width: 100%; }
-.st-a { display: grid; place-items: center; line-height: 1; color: var(--text); }
-.st-a b { position: relative; top: -0.1em; }
+/* The name on its die line: magenta is cut, dashed blue is folded, thin blue is only for measuring. */
+.hero { position: relative; min-height: 100svh; padding: calc(150px + env(safe-area-inset-top, 0px)) var(--side) 50px; overflow: hidden; display: grid; align-content: center; gap: 0; }
+.shout { position: relative; font-weight: 700; font-size: min(19.5vw, 24svh); line-height: 1.24; letter-spacing: -0.055em; margin-left: 0.13em; color: #1d1d1b; cursor: default; }
+@media (min-width: 700px) { .shout { font-size: min(13.4vw, 40svh); line-height: 1; white-space: nowrap; } }
+.line, .ch { display: inline-block; }
+.line { white-space: nowrap; }
+.base { display: inline-block; width: 0; height: 0; }
+.hero-copy { position: relative; z-index: 2; display: grid; gap: 24px; margin-top: 34px; font-size: clamp(1.1rem, 1.5vw, 1.35rem); line-height: 1.45; }
+@media (min-width: 700px) { .shout { margin-bottom: 0.3em; } .hero-copy { margin-top: 46px; max-width: 52vw; } }
+.shout { z-index: 1; }
+.plan .plan-lines { z-index: 1; }
+.plan .plan-cross { z-index: 3; }
+.plan-cross text { paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round; }
+.plan { --blue: #1794d8; position: absolute; inset: 0; pointer-events: none; }
+.plan svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.plan path, .plan ellipse { fill: none; stroke: var(--blue); stroke-width: 1; }
+.plan text { font: 600 12px Manrope, sans-serif; font-variant-numeric: tabular-nums; fill: #07649a; }
+.p-grid { opacity: 0.13; }
+.plan .p-board { fill: rgb(255 255 255 / 0.6); stroke: none; }
+.p-guides { opacity: 0.5; }
+.p-build { opacity: 0.6; }
+.plan .p-fold { stroke-width: 1.6; stroke-dasharray: 9 6; }
+.plan .p-cut { stroke: var(--magenta); stroke-width: 2; stroke-linejoin: round; }
+.plan .p-crop { stroke: var(--text); stroke-width: 1.2; }
+#hatch path { stroke: var(--magenta); stroke-width: 1.6; }
+.p-off { transform: translateY(6px); }
+.plan .p-note { fill: #b0006a; }
+.p-off g text { font: inherit; font-family: Manrope, sans-serif; font-weight: 700; fill: url(#hatch); stroke: var(--magenta); stroke-width: 1.4; }
+.plan-cross { opacity: 0; transition: opacity 0.4s; }
+.plan-cross.on { opacity: 1; }
+.plan-cross path { opacity: 0.55; stroke-dasharray: 2 4; }
+.fresh .p-guides path { stroke-dasharray: 1; animation: ink-on 1.8s cubic-bezier(0.5, 0, 0.2, 1) backwards; }
+.fresh .p-cut { stroke-dasharray: 1; animation: ink-on 3s 0.5s cubic-bezier(0.5, 0, 0.3, 1) backwards; }
+.fresh .p-board, .fresh .p-fold, .fresh .p-build, .fresh .p-crop, .fresh .p-size { animation: come 1.2s 2s ease-out backwards; }
+.fresh .p-build { animation-delay: 0.9s; }
+.fresh .p-crop, .fresh .p-size { animation-delay: 2.8s; }
+.fresh .p-off { animation: fall 1.4s 2.6s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
+@keyframes come { from { opacity: 0; } }
+@keyframes fall { from { opacity: 0; transform: none; } }
 
 /* The label, wherever it is shown. Its sizes follow its own width. */
 .label { container-type: inline-size; color: #1d1d1b; }
@@ -157,7 +157,7 @@ a { color: inherit; }
 .spot-label .z:focus-visible { outline: 3px solid #0072a8; outline-offset: 2px; }
 .spot-label .net { transition: font-size 0.7s var(--spring); }
 .mark { position: absolute; inset: -9% -5%; width: 110%; height: 118%; overflow: visible; fill: none; stroke: #e5252a; pointer-events: none; }
-.mark path { stroke-width: 3; vector-effect: none; stroke-dashoffset: 0; animation: ink-on 0.5s cubic-bezier(0.6, 0, 0.2, 1); }
+.mark path { stroke-width: 3; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 0; animation: ink-on 0.5s cubic-bezier(0.6, 0, 0.2, 1); }
 .z.fixed .mark { opacity: 0; transform: scale(1.15); transition: opacity 0.3s, transform 0.3s; }
 @keyframes ink-on { from { stroke-dashoffset: 1; } }
 .z.no { animation: nope 0.4s; }

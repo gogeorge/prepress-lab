@@ -23,11 +23,10 @@ export function barcode(code = EAN): string {
 }
 
 const CHIPS = [[34, 34, 6], [62, 28, 5], [72, 52, 6.5], [28, 60, 5.5], [50, 74, 6], [50, 14, 4], [16, 45, 4], [68, 76, 4.5]];
-/** `face` for the ones that look at you, `less` leaves one chip out. */
-export function cookie({ dough = "#e9a254", chip = "#5b2b14", face = false, less = false } = {}): string {
-  const chips = CHIPS.slice(0, less ? 7 : 8).filter((_, i) => !face || ![0, 1, 4].includes(i)).map(([x, y, r], i) => `<ellipse cx="${x}" cy="${y}" rx="${r}" ry="${r! * 0.86}" transform="rotate(${i * 37} ${x} ${y})" fill="${chip}"/>`).join("");
-  const smile = face ? `<ellipse cx="38" cy="42" rx="4.2" ry="6" fill="#2a2a27"/><ellipse cx="61" cy="42" rx="4.2" ry="6" fill="#2a2a27"/><circle cx="39.6" cy="39.6" r="1.6" fill="#fff"/><circle cx="62.6" cy="39.6" r="1.6" fill="#fff"/><path d="M39 57q11 13 22 0z" fill="#2a2a27"/>` : "";
-  return `<svg class="cookie" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 3c9 0 13 4 21 7s14 7 17 15 8 13 8 24-4 15-8 23-9 13-17 17-13 8-22 8-15-4-23-8-13-9-17-17-6-14-6-23 3-16 7-24 9-12 17-16S40 3 50 3z" fill="${dough}"/>${chips}${smile}</svg>`;
+/** `less` leaves one chip out. */
+export function cookie({ dough = "#e9a254", chip = "#5b2b14", less = false } = {}): string {
+  const chips = CHIPS.slice(0, less ? 7 : 8).map(([x, y, r], i) => `<ellipse cx="${x}" cy="${y}" rx="${r}" ry="${r! * 0.86}" transform="rotate(${i * 37} ${x} ${y})" fill="${chip}"/>`).join("");
+  return `<svg class="cookie" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 3c9 0 13 4 21 7s14 7 17 15 8 13 8 24-4 15-8 23-9 13-17 17-13 8-22 8-15-4-23-8-13-9-17-17-6-14-6-23 3-16 7-24 9-12 17-16S40 3 50 3z" fill="${dough}"/>${chips}</svg>`;
 }
 
 const EN = STRINGS.en;
