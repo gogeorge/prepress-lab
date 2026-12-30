@@ -31,6 +31,10 @@ npm run dev
 
 The Safari part needs `apt install webkit2gtk-driver xvfb poppler-utils` and is skipped without the driver. All browser tests need `pdftotext` (poppler-utils), and one needs `qpdf`. Set `CHROMIUM_PATH` to use a browser that is already installed; otherwise run `npx playwright install chromium` once.
 
+## The homepage
+
+`/welcome/` shows what the studio does, with parts to play with: a label with five mistakes, a carton that folds as you scroll, a range, a proof to lay over a label, a shape to pull. It is a page of its own (`welcome/index.html`, `src/welcome/`), without React. The studio stays at `/`, so apps already on a Home Screen are not affected, and the homepage is left out of what the service worker stores. It holds still for people who ask their device for less motion; the button at the top changes that. The fixed wording on its labels comes from `src/model/strings.ts`; "Crumb Club" is made up.
+
 ## Put it online
 
 It is a static site. On Vercel, import the repository and set two variables:

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Prepress Studio: food labels, checked before they print</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="Lay out a food label, catch the mistakes, fold the box and send the printer a file that is ready. In your browser." />
+    <meta name="theme-color" content="#e6e5e0" />
+    <meta name="color-scheme" content="light" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+    <link rel="preload" href="/fonts/Manrope-Regular.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="preload" href="/fonts/Manrope-Bold.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="stylesheet" href="/src/welcome/welcome.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the page</a>
+    <header class="top">
+      <a class="brand" href="#main">
+        <svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 5V2M5 8H2M20 5V2M23 8h3M8 23v3M5 20H2M20 23v3M23 20h3" /><rect x="8" y="8" width="12" height="12" rx="2" fill="currentColor" stroke="none" /></svg>
+        <span>Prepress Studio</span>
+      </a>
+      <div class="top-right">
+        <button type="button" class="btn motion" id="motion" aria-pressed="true"><span class="motion-dot" aria-hidden="true"></span>Motion</button>
+        <a class="btn primary" href="/">Open the studio</a>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="hero">
+        <h1 class="shout" id="shout">No regrets.</h1>
+        <div class="hero-copy">
+          <p>Printing 10,000 labels with a typo is forever. Prepress Studio lays out your food label, catches the mistakes, and gives the printer a file that’s ready.</p>
+          <div class="row">
+            <a class="btn primary big" href="/">Open the studio</a>
+            <a class="btn big" href="#spot">Find the mistakes</a>
+          </div>
+        </div>
+        <div class="stickers" id="stickers" aria-hidden="true"></div>
+      </section>
+
+      <section class="spot" id="spot" aria-labelledby="spot-h">
+        <div class="frame">
+          <header class="folder"><span class="folder-dot" aria-hidden="true"></span>hazelnut-cookies-FINAL-final2.pdf</header>
+          <div class="frame-in">
+            <div class="spot-head">
+              <h2 id="spot-h">Five things are wrong with this label.</h2>
+              <p>Tap what looks off. Or let the studio look.</p>
+            </div>
+            <div class="spot-body">
+              <div class="spot-label" id="spot-label"></div>
+              <div class="spot-side">
+                <p class="spot-count" role="status" id="spot-count"></p>
+                <ol class="found" id="spot-list"></ol>
+                <div class="row">
+                  <button type="button" class="btn primary big" id="spot-scan">Check the label</button>
+                  <button type="button" class="btn big" id="spot-reset" hidden>Break it again</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="fold" id="fold" aria-labelledby="fold-h">
+        <div class="fold-stage">
+          <div class="fold-words" aria-hidden="true"><div><span>Flat.</span><span>Fold.</span><span>Fits.</span></div></div>
+          <div class="fold-scene" id="fold-scene" aria-hidden="true"></div>
+          <div class="fold-copy">
+            <h2 id="fold-h">See the box before anyone cuts cardboard.</h2>
+            <p>Start from the sizes, or bring the printer’s die line. The studio folds it with your artwork on, and tells you when text crosses a fold or ends up on its head.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="range" id="range" aria-labelledby="range-h">
+        <div class="range-head">
+          <h2 id="range-h">One label in.<br /><span class="count" id="range-count">12</span> <span id="range-word">out.</span></h2>
+          <div class="range-pick">
+            <p>Finish one label, then pick the products and languages. Each one is laid out and checked, and all the proofs come in one zip.</p>
+            <div class="chips" id="range-flavours" role="group" aria-label="Products"></div>
+            <div class="chips" id="range-langs" role="group" aria-label="Languages"></div>
+          </div>
+        </div>
+        <div class="deal" id="deal"></div>
+      </section>
+
+      <section class="compare" id="compare" aria-labelledby="compare-h">
+        <div class="compare-copy">
+          <h2 id="compare-h">Drag the proof onto your label.</h2>
+          <p>Whatever matches goes black. Whatever glows, the printer changed. The studio does this for any two PDFs, dot by dot, and lists every difference.</p>
+          <button type="button" class="btn primary big" id="compare-go">Line them up</button>
+          <ul class="diffs" id="diffs" aria-live="polite"></ul>
+        </div>
+        <div class="compare-stage" id="compare-stage"></div>
+      </section>
+
+      <section class="draw" id="draw" aria-labelledby="draw-h">
+        <div class="draw-copy">
+          <h2 id="draw-h">Any PDF. Grab a point and pull.</h2>
+          <p>Open a PDF or Illustrator file and move, recolour or rewrite what’s inside. Pen, knife, shape builder, gradients and spot colours are all here. What you don’t touch stays exactly as it was.</p>
+          <div class="inks" id="inks" role="group" aria-label="Colour"></div>
+          <button type="button" class="btn big" id="draw-undo">Undo all that</button>
+        </div>
+        <div class="draw-stage" id="draw-stage"></div>
+      </section>
+
+      <section class="sign" id="sign" aria-labelledby="sign-h">
+        <div class="sign-copy">
+          <h2 id="sign-h">The last check is you.</h2>
+          <p>The studio catches common mistakes. It can’t make a label legal, so someone qualified has to read every one before it prints. That’s why the export asks for a name.</p>
+          <form class="sign-form" id="sign-form" autocomplete="off">
+            <label for="sign-name">Who checked this label?</label>
+            <div class="row"><input id="sign-name" maxlength="22" placeholder="Your name" /><button class="btn primary big">Stamp it</button></div>
+            <p class="small" id="sign-note">Just for fun. The name stays on this page.</p>
+          </form>
+        </div>
+        <div class="sign-sheet" id="sign-sheet"></div>
+      </section>
+
+      <section class="end" aria-labelledby="end-h">
+        <h2 id="end-h">Go make a label.</h2>
+        <a class="btn primary huge" href="/">Open the studio</a>
+        <ul class="facts">
+          <li><strong>In your browser</strong>Nothing to install, though it goes on an iPhone or iPad Home Screen if you want it there.</li>
+          <li><strong>On your device</strong>Your labels are saved with you, not on a server.</li>
+          <li><strong>Without a signal</strong>Open it once and it keeps working offline.</li>
+          <li><strong>In four languages</strong>English, Romanian, Bulgarian and Greek, with dates and nutrition rows worded the way the regulation words them.</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="colourbar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <p>Crumb Club is a made-up brand. The only cookies on this page are drawn.</p>
+    </footer>
+    <canvas class="dots" id="dots" aria-hidden="true"></canvas>
+    <script type="module" src="/src/welcome/main.ts"></script>
+  </body>
+</html>

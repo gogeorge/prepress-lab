@@ -4,6 +4,9 @@ import { join, relative } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
+/** The homepage is a page of its own, so installing the studio does not download it and changing it does not offer an update. */
+const HOMEPAGE = /^\/(welcome\/|assets\/welcome-)/;
+
 /** Writes dist/sw.js from src/sw.js with the list of built files and a version made from their contents. */
 function serviceWorker(): Plugin {
   let out = "dist";
@@ -13,7 +16,7 @@ function serviceWorker(): Plugin {
     configResolved: (c) => { out = c.build.outDir; },
     closeBundle() {
       const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));
-      const all = files(out).filter((f) => !/sw\.js$|\.map$|OFL\.txt$|LICENSE[^/]*$/.test(f)).sort();
+      const all = files(out).filter((f) => !/sw\.js$|\.map$|OFL\.txt$|LICENSE[^/]*$/.test(f) && !HOMEPAGE.test(`/${relative(out, f)}`)).sort();
       const hash = createHash("sha256");
       for (const f of all) hash.update(f).update(readFileSync(f));
       const urls = all.map((f) => `/${relative(out, f)}`).map((u) => (u === "/index.html" ? "/" : u));
@@ -45,4 +48,4 @@ function pdfjsFiles(): Plugin {
   };
 }
 
-export default defineConfig({ plugins: [react(), pdfjsFiles(), serviceWorker()], build: { target: "safari16.4" } });
+export default defineConfig({ plugins: [react(), pdfjsFiles(), serviceWorker()], build: { target: "safari16.4", rolldownOptions: { input: { index: "index.html", welcome: "welcome/index.html" } } } });

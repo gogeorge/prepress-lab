@@ -19,6 +19,8 @@ self.addEventListener("message", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
+  // The homepage is not part of the app: without this, going there would open the studio.
+  if (/^\/welcome(\/|$)/.test(url.pathname)) return;
   // Hosts add "Vary: Origin", which would hide the stored copy from module scripts and fonts.
   const key = e.request.mode === "navigate" ? "/" : e.request;
   e.respondWith(caches.open(CACHE).then((c) => c.match(key, { ignoreVary: true })).then((hit) => hit ?? fetch(e.request)));
