@@ -36,7 +36,7 @@ export function Shell({ at, onGo, children }: { at: Place; onGo: (to: Place) => 
       <nav className="nav" aria-label="Main">
         <p className="brand">
           <svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M8 5V2M5 8H2M20 5V2M23 8h3M8 23v3M5 20H2M20 23v3M23 20h3" /><rect x="8" y="8" width="12" height="12" rx="2" fill="currentColor" stroke="none" /></svg>
-          Prepress Studio
+          Prepress Lab
         </p>
         <ul>
           {PLACES.map(([to, name, icon]) => <li key={to}><button type="button" className="nav-item" aria-current={at === to ? "page" : undefined} onClick={() => onGo(to)}><svg {...line}>{ICONS[icon]}</svg>{name}</button></li>)}

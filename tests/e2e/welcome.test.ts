@@ -78,6 +78,6 @@ test("the studio's offline copy neither holds the homepage nor stands in for it"
   await page.goto(`${app.url}/welcome/`);
   expect(await page.title()).toContain("checked before they print");
   await page.goto(app.url);
-  expect(await page.title()).toBe("Prepress Studio");
+  expect(await page.title()).toBe("Prepress Lab");
   await close();
 });

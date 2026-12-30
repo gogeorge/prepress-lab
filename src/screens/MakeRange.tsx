@@ -1,6 +1,5 @@
 import type { ArtboardHandle } from "@crasi/prepress";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { configured } from "../data/fourcaster";
 import { otherPacks } from "../data/others";
 import { getLabel, listLabels, saveLabel, savePreview } from "../data/store";
 import { labelTitle, makePdf, send } from "../export/exportLabel";
@@ -100,14 +99,14 @@ export function MakeRange({ id, onBack, onOpen }: { id: string; onBack: () => vo
             </div>
           </fieldset>
           {plan && <div className="stack-small" role="status">
-            <p><strong>{n ? `${count(n, "new label")}` : configured ? "Choose another language, or products below" : "Choose another language"}</strong></p>
+            <p><strong>{n ? `${count(n, "new label")}` : "Choose another language, or products below"}</strong></p>
             <Left title="On this device already" list={plan.there} />
             <Left title="Left out, because the product has no ingredients in that language" list={plan.untranslated} />
             {n > RANGE_LIMIT && <p className="bad">That is too many at once. {RANGE_LIMIT} is the most.</p>}
           </div>}
           {problem && <p className="bad" role="alert">{problem}</p>}
           <button type="button" className="btn primary" disabled={!n || n > RANGE_LIMIT || !fonts} onClick={() => void make(plan!.make)}>Make {n ? count(n, "label") : "the labels"}</button>
-          {configured && <PickProduct typed={false} chosen={products} without={source.product.id} onPick={(p) => setProducts((had) => { const next = new Map(had); if (!next.delete(p.id!)) next.set(p.id!, p); return next; })} />}
+          <PickProduct typed={false} chosen={products} without={source.product.id} onPick={(p) => setProducts((had) => { const next = new Map(had); if (!next.delete(p.id!)) next.set(p.id!, p); return next; })} />
         </div>
       ) : (
         <div className="stack">

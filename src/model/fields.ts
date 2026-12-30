@@ -3,7 +3,7 @@ import { LOCALISED, type FieldKey, type FieldValues, type LabelDoc, type Locale,
 
 /** Where a value came from, shown next to every field. */
 export interface Provenance {
-  from: "4caster" | "internal-name" | "typed" | "company" | "standard" | "missing";
+  from: "4caster" | "file" | "internal-name" | "typed" | "company" | "standard" | "missing";
   at?: string;
   /** Other languages that do have this text, when this one does not. */
   otherLocales?: Locale[];
@@ -28,8 +28,7 @@ export function resolve<K extends FieldKey>(doc: LabelDoc, field: K): Resolved<K
 function base(doc: LabelDoc, field: FieldKey): Resolved<FieldKey> {
   const p = doc.product;
   const s = STRINGS[doc.locale];
-  const manual = p.source === "manual";
-  const from = manual ? ("typed" as const) : ("4caster" as const);
+  const from = p.source === "manual" ? ("typed" as const) : p.source;
   const at = p.updatedAt;
   const product = (value: Resolved<FieldKey>["value"]): Resolved<FieldKey> =>
     isEmpty(value) ? { value: undefined, from: "missing" } : { value, from, ...(at ? { at } : {}) };
@@ -43,7 +42,7 @@ function base(doc: LabelDoc, field: FieldKey): Resolved<FieldKey> {
       const text = t?.[field]?.trim();
       const tAt = t?.updatedAt ?? at;
       if (text) return { value: text, from, ...(tAt ? { at: tAt } : {}) };
-      if (field === "name" && p.name) return { value: p.name, from: manual ? "typed" : "internal-name", ...(at ? { at } : {}) };
+      if (field === "name" && p.name) return { value: p.name, from: p.source === "4caster" ? "internal-name" : from, ...(at ? { at } : {}) };
       const otherLocales = (Object.keys(p.translations) as Locale[]).filter((l) => p.translations[l]?.[field]?.trim());
       return { value: undefined, from: "missing", ...(otherLocales.length ? { otherLocales } : {}) };
     }

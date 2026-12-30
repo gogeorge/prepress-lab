@@ -15,6 +15,7 @@ function Source({ doc, field, change }: { doc: LabelDoc; field: FieldKey; change
   const back = edited ? resolve(resetField(doc, field), field) : undefined;
   const says =
     r.from === "4caster" ? `From 4caster${r.at ? `, changed ${formatDay(r.at)}` : ""}`
+    : r.from === "file" ? `From your product file${r.at ? `, ${formatDay(r.at)}` : ""}`
     : r.from === "internal-name" ? "Internal name from 4caster"
     : r.from === "typed" ? `Typed here${r.at ? `, ${formatDay(r.at)}` : ""}`
     : r.from === "company" ? "From Settings"
@@ -25,7 +26,7 @@ function Source({ doc, field, change }: { doc: LabelDoc; field: FieldKey; change
       {says}
       {edited && back?.value !== undefined && back.from !== "typed" && (
         <button type="button" className="link" onClick={() => change((d) => (field === "net" ? relayout(resetField(d, field), back.value as FieldValues["net"]) : resetField(d, field)))}>
-          Use {back.from === "4caster" || back.from === "internal-name" ? "4caster’s" : back.from === "company" ? "the one in Settings" : "the standard wording"}
+          Use {back.from === "4caster" || back.from === "internal-name" ? "4caster’s" : back.from === "file" ? "the one in your product file" : back.from === "company" ? "the one in Settings" : "the standard wording"}
         </button>
       )}
     </span>

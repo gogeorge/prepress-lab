@@ -1,6 +1,6 @@
-# Prepress Studio
+# Prepress Lab
 
-Make a print-ready food label from a product: pick it, choose a size, edit the text, fix what is marked, export the PDF. Runs in the browser and installs to the Home Screen on iPhone and iPad. Labels are drawn and checked with [`@crasi/prepress`](https://github.com/gogeorge/prepress).
+Make a print-ready food label from a product: bring your list from Excel or pick one, choose a size, edit the text, fix what is marked, export the PDF. Runs in the browser and installs to the Home Screen on iPhone and iPad. Labels are drawn and checked with [`@crasi/prepress`](https://github.com/gogeorge/prepress).
 
 There are two ways to work:
 
@@ -42,7 +42,7 @@ It is a static site. On Vercel, import the repository and set two variables:
 - `VITE_SUPABASE_URL`: 4caster's Supabase project URL
 - `VITE_SUPABASE_PUBLISHABLE_KEY`: its **publishable** key (`sb_publishable_…`)
 
-Never use the secret key: everything in this app reaches the browser. People sign in with their 4caster login and row-level security applies. The studio only sends `SELECT` on `products` and `product_translations`, with named columns, and never asks for prices. Without the variables, products are typed in by hand.
+Never use the secret key: everything in this app reaches the browser. People sign in with their 4caster login and row-level security applies. The studio only sends `SELECT` on `products` and `product_translations`, with named columns, and never asks for prices. Without the variables, which is how the public copy runs, products come from the person's own Excel or CSV file, or are typed in by hand, and nothing on the screens mentions 4caster.
 
 ## Test on a real iPhone
 
@@ -62,6 +62,7 @@ If step 4 or 5 fails, exports have to move to a server. The app already allows t
 ## How it works
 
 - **A label is a JSON document** (`src/model/types.ts`): size, language, inks, a copy of the product, the edits, and panels of blocks linked to product fields. The product is never overwritten: an edit sits on top of it, so every field can say where its value came from and when it last changed.
+- **Products from a file** (`src/model/productFile.ts`, `src/data/productFiles.ts`): one row for each product, with headings in English, Romanian, Bulgarian or Greek. What a cell says is either understood or listed as something to look at, never dropped quietly: unknown allergens, amounts that can be read in two ways, and one barcode on two products. Reading a newer file marks the labels whose product changed. The list stays on the device.
 - **Changes in 4caster** are offered on the label ("Update the label") and never applied silently.
 - **Food checks** (`src/rules/`) run as prepress rules next to the print checks. The allergen words and additive table come from choco-lab and automations.
 - **Make a range** (`src/model/range.ts`, `src/screens/MakeRange.tsx`) is on each label at Home. Size, inks, company and kind of date come from the label; texts, amounts and barcode from each product. What was typed on the label stays with its own product, except the company, which all get. Left out, and listed: labels that are there already, and languages the product has no ingredients in. Only proofs are made at once, because a print file needs a person's name for each.

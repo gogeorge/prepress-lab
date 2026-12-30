@@ -35,10 +35,11 @@ export interface Translation {
 
 /** A copy of the product as it was when the label was made or last updated. */
 export interface ProductSnapshot {
-  source: "4caster" | "manual";
+  /** "file": a spreadsheet somebody added. */
+  source: "4caster" | "file" | "manual";
   id?: string;
   sku?: string;
-  /** When the product last changed in 4caster. */
+  /** When the product last changed in 4caster, or in the file it came from. */
   updatedAt?: string;
   /** When this copy was taken. */
   fetchedAt: string;

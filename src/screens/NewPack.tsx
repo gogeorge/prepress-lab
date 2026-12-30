@@ -1,6 +1,5 @@
 import type { ArtboardHandle } from "@crasi/prepress";
 import { useMemo, useRef, useState } from "react";
-import { configured } from "../data/fourcaster";
 import { getSettings, setKv } from "../data/store";
 import { labelTitle, makePdf } from "../export/exportLabel";
 import { useFonts } from "../label/fonts";
@@ -19,7 +18,7 @@ export function NewPack({ onBack, onCreated }: { onBack: () => void; onCreated: 
   const [product, setProduct] = useState<ProductSnapshot | null>();
   return (
     <Frame title="New pack" out={product !== undefined ? "Back to products" : "All drawings"} onOut={() => (product !== undefined ? setProduct(undefined) : onBack())}>
-      {product === undefined ? <div className="stack"><PickProduct onPick={setProduct} /><button type="button" className="btn quiet" onClick={() => setProduct(null)}>{configured ? "Without a product" : "Without a name"}, only the die line</button></div>
+      {product === undefined ? <div className="stack"><PickProduct onPick={setProduct} /><button type="button" className="btn quiet" onClick={() => setProduct(null)}>Without a product, only the die line</button></div>
         : <Shape product={product ?? undefined} onCreated={onCreated} />}
     </Frame>
   );

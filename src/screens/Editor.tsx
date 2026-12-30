@@ -1,6 +1,7 @@
 import type { ArtboardHandle, Issue } from "@crasi/prepress";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cachedProducts, configured, fetchProduct } from "../data/fourcaster";
+import { fileProducts } from "../data/productFiles";
 import { otherPacks } from "../data/others";
 import { getLabel, saveLabel, savePreview } from "../data/store";
 import { labelTitle } from "../export/exportLabel";
@@ -141,15 +142,16 @@ export function Editor({ id, onBack, onDraw }: { id: string; onBack: () => void;
   }, [put]);
 
   // Has the product changed since this label copied it?
-  const productId = doc?.product.source === "4caster" ? doc.product.id : undefined;
+  const productSource = doc?.product.source;
+  const productId = productSource && productSource !== "manual" ? doc.product.id : undefined;
   useEffect(() => {
-    if (!productId || !configured) return;
+    if (!productId || (productSource === "4caster" && !configured)) return;
     let live = true;
-    fetchProduct(productId)
-      .catch(async () => (await cachedProducts())?.products.find((p) => p.id === productId))
+    const kept = async (from: typeof cachedProducts) => (await from())?.products.find((p) => p.id === productId);
+    (productSource === "file" ? kept(fileProducts) : fetchProduct(productId).catch(() => kept(cachedProducts)))
       .then((p) => live && setNewer(p), () => undefined);
     return () => { live = false; };
-  }, [productId]);
+  }, [productId, productSource]);
   const outdated = doc && newer && Date.parse(newer.updatedAt ?? "") > Date.parse(doc.product.updatedAt ?? "") && isOutdated(doc, newer) ? newer : undefined;
 
   const pick = useCallback((block: string | undefined) => {
@@ -180,7 +182,7 @@ export function Editor({ id, onBack, onDraw }: { id: string; onBack: () => void;
       {saveError && <p className="banner bad" role="alert">This label could not be saved on this device. Export it, or free up some space.</p>}
       {outdated && (
         <div className="banner" role="status">
-          <span>This product changed in 4caster on {formatDay(outdated.updatedAt!)}. The label still shows the old data.</span>
+          <span>This product changed in {outdated.source === "file" ? "your product file" : "4caster"} on {formatDay(outdated.updatedAt!)}. The label still shows the old data.</span>
           <button type="button" className="btn" onClick={() => change((d) => { const n = { ...d, product: outdated, updatedAt: new Date().toISOString() }; return relayout(n, resolve(n, "net").value); })}>Update the label</button>
         </div>
       )}

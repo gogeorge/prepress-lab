@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { configured } from "../data/fourcaster";
 import { NumField } from "../draw/controls";
 import { boxCentre, newPath, PT_PER_MM, rectSegs, type PageModel } from "../draw/model";
 import type { DateKind, FieldKey, FoodInfo } from "../model/types";
@@ -80,9 +79,9 @@ export function FoodPanel({ page, food, onPage, onFood, onShow, onBack }: {
 
       <section className="stack" aria-label="Product">
         <h3>Product</h3>
-        {food.product ? <p><strong>{food.product.name ?? "Product"}</strong>{food.product.ean && <span className="muted"> {food.product.ean}</span>}</p> : <p className="hint">{configured ? "Choose the product to compare the artwork with it." : "4caster is not set up here, so there is no product to compare with. The other checks still run."}</p>}
+        {food.product ? <p><strong>{food.product.name ?? "Product"}</strong>{food.product.ean && <span className="muted"> {food.product.ean}</span>}</p> : <p className="hint">Choose the product to compare the artwork with it. The other checks run without one.</p>}
         <div className="row">
-          {configured && <button type="button" className="btn" onClick={() => setPicking(true)}>{food.product ? "Change product" : "Choose a product"}</button>}
+          <button type="button" className="btn" onClick={() => setPicking(true)}>{food.product ? "Change product" : "Choose a product"}</button>
           {food.product && <button type="button" className="btn quiet" onClick={() => put({ product: undefined })}>Remove</button>}
         </div>
         <label className="field-tag"><span className="field-name">Company on the pack</span>

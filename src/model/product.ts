@@ -87,6 +87,9 @@ function printed(p: ProductSnapshot, locale: Locale) {
   return JSON.stringify([p.name, p.brand, p.ean, p.originCountry, p.net, p.allergens ?? [], p.mayContain ?? [], p.nutrition, Object.entries(t).sort()]);
 }
 
+/** Do two copies of a product say the same, in every language? */
+export const sameContent = (a: ProductSnapshot, b: ProductSnapshot) => LOCALES.every((l) => printed(a, l) === printed(b, l));
+
 /** Did anything this label uses change in the product since the label's copy was taken? */
 export const isOutdated = (doc: LabelDoc, current: ProductSnapshot) =>
-  doc.product.source === "4caster" && doc.product.id === current.id && printed(doc.product, doc.locale) !== printed(current, doc.locale);
+  doc.product.source !== "manual" && doc.product.id === current.id && printed(doc.product, doc.locale) !== printed(current, doc.locale);

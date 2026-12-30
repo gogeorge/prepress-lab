@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Prepress Studio",
-  "short_name": "Studio",
+  "name": "Prepress Lab",
+  "short_name": "Prepress",
   "description": "Make, check and export print-ready food labels.",
   "start_url": "/",
   "scope": "/",

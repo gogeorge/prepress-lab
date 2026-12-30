@@ -311,7 +311,9 @@ a { color: inherit; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 28px 40px; width: 100%; max-width: 1300px; margin-top: clamp(30px, 6vw, 80px); text-align: left; font-size: 0.98rem; }
 .facts strong { display: block; font-size: 1.25rem; font-weight: 600; letter-spacing: -0.03em; margin-bottom: 4px; }
 .foot { background: var(--frame); color: var(--on-frame); font-size: 0.875rem; }
-.foot p { padding: 18px var(--side) calc(24px + env(safe-area-inset-bottom, 0px)); }
+.foot p { padding: 18px var(--side) 0; }
+.foot p:last-child { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+.foot a { color: inherit; }
 .colourbar { display: grid; grid-template-columns: repeat(12, 1fr); height: 34px; }
 .colourbar i:nth-child(1) { background: #00aeef; } .colourbar i:nth-child(2) { background: #ec008c; } .colourbar i:nth-child(3) { background: #fff200; } .colourbar i:nth-child(4) { background: #1a1a1a; }
 .colourbar i:nth-child(5) { background: #2e3192; } .colourbar i:nth-child(6) { background: #00a651; } .colourbar i:nth-child(7) { background: #ed1c24; } .colourbar i:nth-child(8) { background: #e6f53d; }

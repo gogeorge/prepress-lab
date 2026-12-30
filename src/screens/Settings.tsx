@@ -26,10 +26,10 @@ export function SettingsSheet({ onClose, onGuide }: { onClose: () => void; onGui
           <label className="field-tag"><span className="field-name">Your name</span>
             <input value={s.reviewer ?? ""} autoComplete="name" onChange={(e) => set({ ...s, reviewer: e.target.value })} />
           </label>
-          <div>
+          {configured && <div>
             <span className="field-name">4caster</span>
-            <p className="hint">{!configured ? "This copy of the studio is not connected to 4caster." : who === "" ? "4caster cannot be reached right now." : who ? <>Signed in as {who}. <button type="button" className="link" onClick={() => void signOut().then(() => setWho(undefined))}>Sign out</button></> : "Not signed in. You are asked when you pick a product."}</p>
-          </div>
+            <p className="hint">{who === "" ? "4caster cannot be reached right now." : who ? <>Signed in as {who}. <button type="button" className="link" onClick={() => void signOut().then(() => setWho(undefined))}>Sign out</button></> : "Not signed in. You are asked when you pick a product."}</p>
+          </div>}
           <Backup labels={labels} drawings={drawings} />
           {install ? <button type="button" className="btn" onClick={install}>Install the studio on this device</button>
             : <button type="button" className="btn" onClick={onGuide}>How to add the studio to your Home Screen</button>}

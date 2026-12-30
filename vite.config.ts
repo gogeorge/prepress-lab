@@ -5,7 +5,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
 /** The homepage is a page of its own, so installing the studio does not download it and changing it does not offer an update. */
-const HOMEPAGE = /^\/(welcome\/|assets\/welcome-)/;
+const HOMEPAGE = /^\/(welcome\/|privacy\/|assets\/welcome-|share\.png|robots\.txt|sitemap\.xml)/;
 
 /** Writes dist/sw.js from src/sw.js with the list of built files and a version made from their contents. */
 function serviceWorker(): Plugin {
@@ -48,4 +48,4 @@ function pdfjsFiles(): Plugin {
   };
 }
 
-export default defineConfig({ plugins: [react(), pdfjsFiles(), serviceWorker()], build: { target: "safari16.4", rolldownOptions: { input: { index: "index.html", welcome: "welcome/index.html" } } } });
+export default defineConfig({ plugins: [react(), pdfjsFiles(), serviceWorker()], build: { target: "safari16.4", rolldownOptions: { input: { index: "index.html", welcome: "welcome/index.html", privacy: "privacy/index.html" } } } });

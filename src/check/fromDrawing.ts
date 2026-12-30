@@ -271,7 +271,7 @@ export function checkPack(pack: Pack): PackResult {
   checks.push(...findings.checks(only));
   ran.push(`Food information in ${locales.map(lang).join(", ")}: what must be there, additives, sweeteners, percentages, nutrition`);
   if (locales.some((l) => said.get(l)!.list)) ran.push("Allergens: named in the ingredients, and different from the words around them");
-  if (product) ran.push(`Compared with the product “${product.name ?? product.sku ?? "from 4caster"}”`);
+  if (product) ran.push(`Compared with the product “${product.name ?? product.sku ?? "you chose"}”`);
   else unread.push({ text: "Product: none is chosen, so there is nothing to compare the artwork with. Allergens are only those the ingredients name.", ids: [] });
 
   const sure = (r: Read) => !isDark(r) && r.text;
